@@ -2,6 +2,7 @@
 Events related to the monitoring of the application.
 """
 
+import os
 from typing import Literal
 
 from pydantic import Field
@@ -17,6 +18,10 @@ class LivenessProbed(CamelCaseModel):
     status: Literal["Ok", "Error"] = Field(
         description="The status of the application.",
         default="Ok",
+    )
+    commit: str | None = Field(
+        description="Deployed git commit; Render sets RENDER_GIT_COMMIT.",
+        default_factory=lambda: os.getenv("RENDER_GIT_COMMIT"),
     )
 
 
