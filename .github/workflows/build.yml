@@ -7,6 +7,11 @@ on:
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/**'
+      - 'migrations/**'
+      - 'alembic.ini'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+      - 'Dockerfile'
 
   pull_request:
     branches: [ "main" ]
@@ -14,6 +19,11 @@ on:
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/**'
+      - 'migrations/**'
+      - 'alembic.ini'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+      - 'Dockerfile'
 
 permissions:
   contents: read

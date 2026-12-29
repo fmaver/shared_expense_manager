@@ -57,3 +57,27 @@ class TestMonitorEntryPoint:
             ResponseModel[ReadinessProbed].model_validate_json(response.content)
         except ValueError:
             pytest.fail("Response body is not a valid ReadinessProbed JSON")
+
+    def test_liveness_reports_render_commit(self, test_client, monkeypatch):
+        """
+        GIVEN a deploy on Render, which exports RENDER_GIT_COMMIT
+        WHEN "GET /liveness" is requested
+        THEN it should report that commit
+        """
+        monkeypatch.setenv("RENDER_GIT_COMMIT", "abc123")
+
+        response = test_client.get("/liveness")
+
+        assert response.json()["data"]["commit"] == "abc123"
+
+    def test_liveness_commit_is_null_outside_render(self, test_client, monkeypatch):
+        """
+        GIVEN an environment without RENDER_GIT_COMMIT
+        WHEN "GET /liveness" is requested
+        THEN the commit should be null
+        """
+        monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+
+        response = test_client.get("/liveness")
+
+        assert response.json()["data"]["commit"] is None
