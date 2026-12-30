@@ -17,9 +17,10 @@ from template.domain.models.member import Member
 from template.domain.phone import normalize_ar_phone
 from template.domain.schemas.member import MemberCreate, MemberUpdate, TokenData
 from template.service_layer.whatsapp_switch import whatsapp_enabled
+from template.settings.jwt_settings import load_jwt_secret_key
 
 # Configuration
-SECRET_KEY = "your-secret-key"  # Change this to a secure secret key
+SECRET_KEY = load_jwt_secret_key()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
