@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import Field
 
@@ -49,15 +49,22 @@ class RecurringIncomeResponse(CamelCaseModel):
 # ---------------------------------------------------------------------------
 
 
+IncomeDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+
+
 class VariableIncomeCreate(CamelCaseModel):
     year: int = Field(..., ge=2000, le=2100)
     month: int = Field(..., ge=1, le=12)
+    # The day it came in; when present it decides the month too.
+    income_date: Optional[IncomeDate] = None
     label: str = Field(..., min_length=1, max_length=255)
     amount: float = Field(..., gt=0)
     currency: str = "ARS"
 
 
 class VariableIncomeUpdate(CamelCaseModel):
+    # Moves the entry to that day's month.
+    income_date: Optional[IncomeDate] = None
     label: Optional[str] = None
     amount: Optional[float] = Field(default=None, gt=0)
     currency: Optional[str] = None
@@ -75,6 +82,7 @@ class IncomeInstanceResponse(CamelCaseModel):
     year: int
     month: int
     source: Literal["recurring", "variable"]
+    income_date: Optional[date] = None
     recurring_income_id: Optional[int] = None
     label: str
     amount: float

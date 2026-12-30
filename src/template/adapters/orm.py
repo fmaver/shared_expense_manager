@@ -265,6 +265,8 @@ class IncomeInstanceModel(Base):
     label: Mapped[str] = mapped_column(String(255))
     amount: Mapped[float] = mapped_column(Float())
     currency: Mapped[str] = mapped_column(String, default="ARS", server_default="ARS")
+    # Day it came in. Only one-off incomes have one; NULL = unknown (or recurring). Always inside (year, month).
+    income_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

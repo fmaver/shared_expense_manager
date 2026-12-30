@@ -37,6 +37,7 @@ from template.domain.schemas.expense import (
 )
 from template.service_layer.expense_service import ExpenseService
 from template.service_layer.image_expense_parser import parse_image_expense
+from template.service_layer.income_dates import today_in_buenos_aires
 from template.service_layer.member_service import MemberService
 from template.service_layer.quick_expense_parser import parse_quick_expense
 from template.service_layer.whatsapp_client import WhatsAppClient
@@ -3366,12 +3367,13 @@ def handle_income_confirmation(  # pylint: disable=too-many-arguments,too-many-p
                     amount=template.amount,
                 )
             else:
-                today = datetime.now()
+                today = today_in_buenos_aires()
                 income_repo.create_variable_instance(
                     personal_group_id=service.group_id,
                     owner_member_id=member.id,
                     year=today.year,
                     month=today.month,
+                    income_date=today,
                     label=expense_data.get("income_label", ""),
                     amount=float(expense_data.get("income_amount", 0)),
                 )

@@ -66,6 +66,12 @@ from template.domain.schemas.expense import (
     SplitStrategySchema,
 )
 from template.domain.schemas.member import MemberUpdate
+from template.domain.similarity import (
+    SAME_DAY_MARGIN,
+    SAME_NAME_MARGIN,
+    amount_gap,
+    is_close_amount,
+)
 from template.service_layer.search_query import ACCENTS_FROM, ACCENTS_TO, ParsedQuery
 from template.service_layer.search_query import normalize as normalize_python
 
@@ -663,20 +669,20 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
         row's own `amount` — a credit parent row's `amount` is just one installment's share, so
         a credit purchase of N cuotas is reconstructed as `amount * installments` first:
 
-        - same date + same purchase total, regardless of which monthly share the row landed in.
+        - same date + nearly the same purchase total (`SAME_DAY_MARGIN`), regardless of which
+          monthly share the row landed in.
           A credit expense is filed a month ahead of its own `date` (see CLAUDE.md), so pinning
           this signal to the requested year/month would miss every credit purchase dated in that
           month — which is exactly the case this exists to catch.
-        - same purchase total + same description (the trailing " (n/N)" installment suffix
+        - close purchase total (`SAME_NAME_MARGIN`) + same description (the trailing " (n/N)" installment suffix
           stripped before comparing), scoped to the month the new expense would land in: its own
           month, or the next one if it turns out to be credit. The payment type of the
           not-yet-created expense isn't known here, so both candidate months are considered
           instead of guessing.
 
         Both signals are restricted to the same `currency` — a same-looking amount in a
-        different currency is not a duplicate.
+        different currency is not a duplicate. The closest amount comes first: callers show one.
         """
-        tolerance = 0.005
         next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
         normalized_query_description = _strip_installment_suffix(description).strip().lower()
 
@@ -694,7 +700,7 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
             .all()
         )
         matches: Dict[int, ExpenseModel] = {
-            e.id: e for e in date_candidates if abs(purchase_total(e) - amount) < tolerance
+            e.id: e for e in date_candidates if is_close_amount(purchase_total(e), amount, SAME_DAY_MARGIN)
         }
 
         description_candidates = (
@@ -713,11 +719,11 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
         )
         for e in description_candidates:
             same_description = _strip_installment_suffix(e.description).strip().lower() == normalized_query_description
-            same_total = abs(purchase_total(e) - amount) < tolerance
-            if same_description and same_total:
+            if same_description and is_close_amount(purchase_total(e), amount, SAME_NAME_MARGIN):
                 matches[e.id] = e
 
-        return [self._to_domain_expense(e) for e in matches.values()]
+        closest_first = sorted(matches.values(), key=lambda e: amount_gap(purchase_total(e), amount))
+        return [self._to_domain_expense(e) for e in closest_first]
 
     def count_recent_expenses_by_group(
         self, payer_id: int, since: date, category: Optional[str] = None
@@ -1465,8 +1471,9 @@ class IncomeRepository:
         label: str,
         amount: float,
         currency: str = "ARS",
+        income_date: Optional[date] = None,
     ) -> IncomeInstance:
-        """Create a one-off variable income entry for a specific month."""
+        """Create a one-off variable income entry for a specific month (`income_date` falls inside it)."""
         model = IncomeInstanceModel(
             personal_group_id=personal_group_id,
             owner_member_id=owner_member_id,
@@ -1474,6 +1481,7 @@ class IncomeRepository:
             month=month,
             source="variable",
             recurring_income_id=None,
+            income_date=income_date,
             label=label,
             amount=amount,
             currency=currency,
@@ -1502,14 +1510,35 @@ class IncomeRepository:
         model = self.session.query(IncomeInstanceModel).filter(IncomeInstanceModel.id == instance_id).first()
         return self._instance_to_domain(model) if model else None
 
-    def update_instance(
+    def find_similar_incomes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, personal_group_id: int, income_date: date, amount: float, label: str, currency: str = "ARS"
+    ) -> list[IncomeInstance]:
+        """Income entries that may be duplicates of a new one-off — same signals as `find_similar_expenses`.
+
+        Same currency, and either the same day or the same label within the month (recurring
+        snapshots included), each with its own amount margin. The closest amount comes first.
+        """
+        normalized_label = label.strip().lower()
+        month_incomes = self.list_instances_for_month(personal_group_id, income_date.year, income_date.month)
+
+        def matches(income: IncomeInstance) -> bool:
+            if income.currency != currency:
+                return False
+            if income.label.strip().lower() == normalized_label:
+                return is_close_amount(income.amount, amount, SAME_NAME_MARGIN)
+            return income.income_date == income_date and is_close_amount(income.amount, amount, SAME_DAY_MARGIN)
+
+        return sorted(filter(matches, month_incomes), key=lambda i: amount_gap(i.amount, amount))
+
+    def update_instance(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         instance_id: int,
         label: Optional[str] = None,
         amount: Optional[float] = None,
         currency: Optional[str] = None,
+        income_date: Optional[date] = None,
     ) -> IncomeInstance:
-        """Update label, amount and/or currency on an income instance."""
+        """Update an income instance. A new `income_date` also moves it to that day's month."""
         model = self.session.query(IncomeInstanceModel).filter(IncomeInstanceModel.id == instance_id).first()
         if not model:
             raise ValueError(f"IncomeInstance {instance_id} not found")
@@ -1519,6 +1548,10 @@ class IncomeRepository:
             model.amount = amount
         if currency is not None:
             model.currency = currency
+        if income_date is not None:
+            model.income_date = income_date
+            model.year = income_date.year
+            model.month = income_date.month
         self.session.flush()
         self.session.commit()
         return self._instance_to_domain(model)
@@ -1569,6 +1602,7 @@ class IncomeRepository:
             year=model.year,
             month=model.month,
             source=model.source,
+            income_date=model.income_date,
             recurring_income_id=model.recurring_income_id,
             label=model.label,
             amount=model.amount,
