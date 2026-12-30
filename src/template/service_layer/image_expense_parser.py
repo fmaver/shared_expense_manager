@@ -50,8 +50,12 @@ Today is {today.isoformat()}. Currency is Argentine Pesos (ARS).
 
 Extract these fields:
 - amount: the total amount paid (float). Look for "Total", "TOTAL", "Monto", "Importe". Required.
+  In "3x $ 51.000,50" or "3 cuotas de $ 51.000,50" the figure is ONE installment, not the total.
 - amount_text: that same total copied EXACTLY as printed, character by character, keeping every
   "." and "," (e.g. "$ 2.282.578,45"). Argentine receipts use "." for thousands and "," for decimals.
+  null when the image prints only the amount of each installment and no total.
+- installment_amount_text: the amount of ONE installment copied EXACTLY as printed, including the
+  count if it is next to it (e.g. "3x $ 51.000,50"), or null if the image shows no installment amount.
 - description: the REAL merchant or payee name, max 4 words, in Spanish as printed on the image —
   never translate it to English (e.g. "Pago tarjeta Santander", not "Santander Credit Card Payment").
   Strip payment-platform prefixes/noise and surface the underlying merchant. Examples:
@@ -70,7 +74,7 @@ Extract these fields:
   "debit" otherwise. Paying a credit card statement ("Pago de tarjeta", debited from an account) is
   "debit" with installments 1 — the money leaves the account now.
 - installments: integer number of cuotas shown in the image (e.g. "9 cuotas sin interés" → 9,
-  "en 3 cuotas" → 3). Default 1 if no installments are shown or payment_type is "debit".
+  "en 3 cuotas" → 3, "3x $ 51.000,50" → 3). Default 1 if no installments are shown or payment_type is "debit".
 - confidence: "high" if amount and merchant are clearly visible; "low" if you guessed any key field
 - currency: "USD" if the receipt/screenshot clearly shows amounts in US dollars; "ARS" otherwise (default)
 
@@ -78,6 +82,7 @@ Respond ONLY with a JSON object, no markdown fences, no explanation:
 {{
   "amount": <number or null>,
   "amount_text": "<string or null>",
+  "installment_amount_text": "<string or null>",
   "description": "<string>",
   "date": "<YYYY-MM-DD>",
   "date_text": "<string or null>",
@@ -228,9 +233,7 @@ def _to_parsed_expense(raw: str, categories: List[str], today: date) -> Optional
 
     data: Dict[str, Any] = json.loads(raw)
 
-    amount = parse_amount_text(data.get("amount_text"))
-    if amount is None and data.get("amount") is not None:
-        amount = float(data["amount"])
+    amount, installments = _purchase_total(data)
     if amount is None:
         logger.info("Image parsing: amount not found in image")
         return None
@@ -246,11 +249,53 @@ def _to_parsed_expense(raw: str, categories: List[str], today: date) -> Optional
         description=str(data.get("description", "Gasto")).strip() or "Gasto",
         category=category,
         expense_date=expense_date,
-        payment_type=str(data.get("payment_type", "debit")),
+        payment_type="credit" if installments > 1 else str(data.get("payment_type", "debit")),
         confidence=str(data.get("confidence", "low")),
-        installments=max(1, int(data.get("installments", 1))),
+        installments=installments,
         currency=str(data.get("currency", "ARS")),
     )
+
+
+# "3x $ 1.000", "Visa 3 x 1.000", "en 3 cuotas de $ 1.000": the count, then each installment.
+_COUNT_BEFORE = re.compile(r"(?<![\d.,])(\d{1,2})\s*(?:x|×|cuotas?\b[^\d$]*)(?=\D*\d)", re.IGNORECASE)
+# "$ 1.000 x 3": the same thing, the other way round.
+_COUNT_AFTER = re.compile(r"\s*(?:x|×)\s*(\d{1,2})(?:\s*cuotas?)?\s*$", re.IGNORECASE)
+# "$ 3.000 en 3 cuotas": here the figure is the total, so the count is only dropped.
+_TOTAL_IN_INSTALLMENTS = re.compile(r"\s*\ben\s+\d{1,2}\s*cuotas?\b\D*$", re.IGNORECASE)
+
+
+def _split_installment_count(text: Any) -> tuple[Optional[int], Any]:
+    """Separate the count from "3x $ 1.000"; without the split its digits would join the amount."""
+    if not isinstance(text, str):
+        return None, text
+    after = _COUNT_AFTER.search(text)
+    if after and any(ch.isdigit() for ch in text[slice(after.start())]):
+        return int(after.group(1)), _COUNT_AFTER.sub("", text)
+    before = _COUNT_BEFORE.search(text)
+    if before:
+        end = before.end()
+        return int(before.group(1)), text[end:]
+    return None, _TOTAL_IN_INSTALLMENTS.sub("", text)
+
+
+def _purchase_total(data: Dict[str, Any]) -> tuple[Optional[float], int]:
+    """The whole purchase and its number of installments.
+
+    Many confirmations print only "3x $ 1.000". An expense stores the whole purchase and splits it
+    into installments itself, so the installment has to be multiplied back. A total that is printed
+    on its own wins over the product.
+    """
+    total_count, total_text = _split_installment_count(data.get("amount_text"))
+    each_count, each_text = _split_installment_count(data.get("installment_amount_text"))
+    installments = max(1, total_count or each_count or int(data.get("installments") or 1))
+
+    total = parse_amount_text(total_text)
+    each = total if total_count else parse_amount_text(each_text)
+    if each is not None and installments > 1 and (total is None or total == each):
+        return round(each * installments, 2), installments
+    if total is None and data.get("amount") is not None:
+        total = float(data["amount"])
+    return total if total is not None else each, installments
 
 
 _AMOUNT_CHARS = re.compile(r"[^0-9.,]")

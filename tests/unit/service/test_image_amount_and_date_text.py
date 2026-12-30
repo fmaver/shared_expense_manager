@@ -6,6 +6,7 @@ A model asked for a float misreads Argentine thousands separators: "2.282.578,45
 image give the same expense every time.
 """
 
+import json
 from datetime import date
 from unittest.mock import MagicMock, patch
 
@@ -13,6 +14,7 @@ import pytest
 
 from template.service_layer.image_expense_parser import (
     _build_prompt,
+    _to_parsed_expense,
     parse_amount_text,
     parse_date_text,
     parse_image_expense,
@@ -145,3 +147,56 @@ class TestPromptRules:
         assert "DD/MM" in prompt
         assert "Spanish" in prompt and "never translate" in prompt
         assert "credit card statement" in prompt
+
+
+# --- A receipt that prints only the installment ("3x $ 1.000,50") ---
+
+
+def _read(**fields):
+    reply = {
+        "amount": None,
+        "amount_text": None,
+        "installment_amount_text": None,
+        "description": "Tienda",
+        "date": "2026-11-12",
+        "category": "otros",
+        "payment_type": "credit",
+        "installments": 3,
+        "confidence": "high",
+        "currency": "ARS",
+        **fields,
+    }
+    return _to_parsed_expense(json.dumps(reply), ["otros"], date(2026, 11, 30))
+
+
+@pytest.mark.parametrize(
+    "fields, total, installments",
+    [
+        # Only the installment is printed: the total is the installment times the count.
+        ({"installment_amount_text": "$ 41.063,20"}, 123189.6, 3),
+        # The model copied the installment as the total too.
+        ({"amount_text": "$ 41.063,20", "installment_amount_text": "$ 41.063,20"}, 123189.6, 3),
+        # The "3x" came along with the figure, in either field.
+        ({"amount_text": "3x $ 41.063,20"}, 123189.6, 3),
+        ({"installment_amount_text": "3 x $ 41.063,20"}, 123189.6, 3),
+        ({"amount_text": "6 cuotas de $ 1.000", "installments": 1, "payment_type": "debit"}, 6000.0, 6),
+        ({"installment_amount_text": "en 3 cuotas de $ 41.063,20"}, 123189.6, 3),
+        ({"installment_amount_text": "Visa 3x $ 41.063,20"}, 123189.6, 3),
+        ({"installment_amount_text": "$ 41.063,20 x 3"}, 123189.6, 3),
+        ({"installment_amount_text": "3 cuotas sin interés de $ 50"}, 150.0, 3),
+        ({"amount_text": "$ 50 x 3"}, 150.0, 3),
+        # "in 3 installments" after the figure means the figure is the total.
+        ({"amount_text": "$ 100.000 en 3 cuotas"}, 100000.0, 3),
+        # A printed total always wins, even when it is not the exact product (interest, rounding).
+        ({"amount_text": "$ 100.000", "installment_amount_text": "3x $ 33.333,33"}, 100000.0, 3),
+        # No installments: nothing to multiply.
+        ({"amount_text": "$ 41.063,20", "installments": 1, "payment_type": "debit"}, 41063.2, 1),
+        ({"amount_text": "1x $ 500", "installments": 1}, 500.0, 1),
+    ],
+)
+def test_installment_amount_becomes_the_purchase_total(fields, total, installments):
+    parsed = _read(**fields)
+    assert parsed.amount == total
+    assert parsed.installments == installments
+    if installments > 1:
+        assert parsed.payment_type == "credit"
