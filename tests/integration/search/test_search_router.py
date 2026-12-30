@@ -109,6 +109,30 @@ def test_finds_the_payments_that_settle_a_month(client, auth_headers, primary_me
     assert [(r["category"], r["amount"], r["payerName"]) for r in results] == [("balance", 1500.0, "Ana")]
 
 
+def test_finds_movements_by_who_received_the_money(client, auth_headers, primary_member_id, primary_group_id):
+    client.post(f"/api/v1/groups/{primary_group_id}/members", json={"name": "Ána"}, headers=auth_headers)
+    members = client.get(f"/api/v1/groups/{primary_group_id}/members", headers=auth_headers).json()["data"]
+    ana = next(m["memberId"] for m in members if m["name"] == "Ána")
+    split = {"type": "exact", "amounts": {str(primary_member_id): 0, str(ana): 7000.0}}
+    loan = _expense(primary_member_id, "Alquiler", amount=7000.0, category="prestamo", splitStrategy=split)
+    _post(client, auth_headers, primary_group_id, loan)
+    # Everyone takes part in an ordinary expense: that is not receiving money.
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Luz", amount=3000.0))
+
+    for q in ("ana", "préstamo ana", "alquiler ana"):
+        results = _search(client, auth_headers, q)["results"]
+        assert [(r["description"], r["payerName"], r["receiverName"]) for r in results] == [
+            ("Alquiler", "Tester", "Ána")
+        ], q
+    # The other way round: a zero part received nothing.
+    assert _search(client, auth_headers, "luz")["results"][0]["receiverName"] is None
+
+    # A settle payment goes the other way: Ána pays, "tester" receives (its split is a percentage).
+    client.post(f"/api/v1/groups/{primary_group_id}/shares/settle/2026/05", headers=auth_headers)
+    paid = [r for r in _search(client, auth_headers, "balance tester")["results"] if r["category"] == "balance"]
+    assert [(r["payerName"], r["receiverName"]) for r in paid] == [("Ána", "Tester")]
+
+
 def test_an_ordinary_category_is_not_searched(client, auth_headers, primary_member_id, primary_group_id):
     _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Luz", category="servicios"))
     assert _search(client, auth_headers, "servicios")["results"] == []

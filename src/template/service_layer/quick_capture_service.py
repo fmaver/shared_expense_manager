@@ -44,6 +44,7 @@ from template.domain.schemas.quick_capture import (
     QuickCaptureAction,
     QuickCaptureResult,
 )
+from template.service_layer.category_suggester import suggest_category
 from template.service_layer.expense_creation import create_expense_with_effects
 from template.service_layer.expense_draft_service import (
     build_expense_draft,
@@ -279,15 +280,18 @@ class QuickCaptureService:
     ) -> str:
         """Run the menu option the person tapped and answer the closing text.
 
-        The new description is saved first, so it survives whatever comes next: "Editar en la
-        app", or a group whose month turns out to be settled.
+        The new description is saved first, with the category that goes with it, so it survives
+        whatever comes next: "Editar en la app", or a group whose month turns out to be settled.
         """
         option = option.strip()
         try:
             if option == DISCARD_LABEL:
                 self.discard(member, draft_id)
                 return DISCARDED_MESSAGE
-            draft = self._describe(member, draft_id, description)
+            text = " ".join((description or "").split())[:255]
+            edited = self._is_new_description(member, draft_id, text)
+            category = suggest_category(text, Category.get_user_categories()) if edited else None
+            draft = self._describe(member, draft_id, text, category)
             if option == KEEP_LABEL:
                 self.keep(member, draft_id)
                 return KEPT_MESSAGE
@@ -295,14 +299,22 @@ class QuickCaptureService:
             if group_id is None:
                 return OPTION_GONE
             expense = self.confirm(member, draft_id, group_id, background_tasks)
-            return self.confirmed_message(expense, group_id)
+            return self.confirmed_message(expense, group_id, with_category=edited)
         except HTTPException as exc:
             if exc.status_code == status.HTTP_404_NOT_FOUND:
                 raise
             return str(exc.detail)
 
-    def _describe(self, member: Member, draft_id: int, description: Optional[str]) -> ExpenseDraftModel:
-        """Save the description the person typed; a blank one keeps what was read."""
+    def _is_new_description(self, member: Member, draft_id: int, text: str) -> bool:
+        """Whether the person rewrote a draft that is still pending. Leaves no transaction open:
+        what follows is a call to the model."""
+        draft = self._drafts.get_owned(draft_id, member.id)
+        edited = draft is not None and draft.status == PENDING and text not in ("", draft.description)
+        self._db.rollback()
+        return edited
+
+    def _describe(self, member: Member, draft_id: int, text: str, category: Optional[str]) -> ExpenseDraftModel:
+        """Save the description the person typed and its category; without one, what was read stays."""
         draft = self._drafts.get_owned_for_update(draft_id, member.id)
         if draft is None:
             self._db.rollback()
@@ -310,9 +322,10 @@ class QuickCaptureService:
         if draft.status != PENDING:
             self._db.rollback()
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ALREADY_RESOLVED)
-        text = " ".join((description or "").split())[:255]
         if text:
             draft.description = text
+        if category:
+            draft.category = category
         self._drafts.commit()
         return draft
 
@@ -389,14 +402,20 @@ class QuickCaptureService:
         self._drafts.commit()
         return response
 
-    def confirmed_message(self, expense: ExpenseResponse, group_id: int) -> str:
-        """Closing notification text: "Gasto creado · $5.000 · Fran y Guada"."""
+    def confirmed_message(self, expense: ExpenseResponse, group_id: int, with_category: bool = False) -> str:
+        """Closing notification text: "Gasto creado · $5.000 · Fran y Guada".
+
+        `with_category` adds it ("💊 Salud") when it was chosen after the menu was shown.
+        """
         group = self._groups.get(group_id)
         if group is None or group.group_type == GroupType.PERSONAL:
             name = "Personal"
         else:
             name = group.name
-        return f"Gasto creado · {money_text(expense.amount, expense.currency or 'ARS')} · {name}"
+        parts = ["Gasto creado", money_text(expense.amount, expense.currency or "ARS")]
+        if with_category:
+            parts.append(f"{Category.get_category_emoji(expense.category)} {expense.category.capitalize()}".strip())
+        return " · ".join([*parts, name])
 
     # ------------------------------------------------------------ keep/discard
 

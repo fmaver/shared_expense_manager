@@ -24,6 +24,7 @@ MIN_TEXT_LENGTH = 2
 # Movements between members have no category the person picked, so they are also found by what the
 # app calls them.
 _MOVEMENT_WORDS = {"prestamo": ("prestamos", "transferencias"), "balance": ("balances",)}
+MOVEMENT_CATEGORIES = tuple(_MOVEMENT_WORDS)
 _MIN_MOVEMENT_PREFIX = 4
 
 

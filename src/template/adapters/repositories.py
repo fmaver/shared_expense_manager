@@ -7,10 +7,10 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, case, func, or_, true
+from sqlalchemy import Float, String, and_, case, cast, exists, func, or_, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from template.adapters.orm import (
     ChatSessionModel,
@@ -75,6 +75,7 @@ from template.domain.similarity import (
 from template.service_layer.search_query import (
     ACCENTS_FROM,
     ACCENTS_TO,
+    MOVEMENT_CATEGORIES,
     ParsedQuery,
     movement_categories,
 )
@@ -2219,6 +2220,20 @@ class SearchRepository:
         escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return f"%{escaped}%"
 
+    def _receiver_matches(self, term: str):
+        """The movement went to someone called like that: only its split says who received it."""
+        receiver = aliased(MemberModel)
+        key = cast(receiver.id, String)
+        part = func.coalesce(  # pylint: disable=assignment-from-no-return
+            ExpenseModel.split_strategy["amounts"].op("->>")(key),
+            ExpenseModel.split_strategy["percentages"].op("->>")(key),
+        )
+        return exists().where(
+            self._norm(receiver.name).like(self._like(term), escape="\\"),
+            cast(part, Float) > 0,
+            receiver.id != ExpenseModel.payer_id,
+        )
+
     def _text_match(self, query: ParsedQuery, *columns):
         return and_(
             *[or_(*[self._norm(col).like(self._like(term), escape="\\") for col in columns]) for term in query.terms]
@@ -2239,6 +2254,7 @@ class SearchRepository:
                     self._norm(ExpenseModel.description).like(self._like(term), escape="\\"),
                     self._norm(MemberModel.name).like(self._like(term), escape="\\"),
                     ExpenseModel.category.in_(movement_categories(term)),
+                    and_(ExpenseModel.category.in_(MOVEMENT_CATEGORIES), self._receiver_matches(term)),
                 )
                 for term in query.terms
             ]
