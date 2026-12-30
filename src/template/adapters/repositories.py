@@ -440,6 +440,7 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
                 installments=db_expense.installments,
                 installment_no=db_expense.installment_no,
                 split_strategy=split_strategy,
+                parent_expense_id=db_expense.parent_expense_id,
                 recurring_template_id=db_expense.recurring_template_id,
                 currency=db_expense.currency,
             )
