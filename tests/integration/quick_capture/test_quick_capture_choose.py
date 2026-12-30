@@ -1,12 +1,16 @@
 """Second version of the shortcut: it sends back the text tapped, and maybe a new description."""
 
+import threading
 from datetime import date
 from unittest.mock import patch
 
+from fastapi import BackgroundTasks
 from sqlalchemy import text
 
 from template.adapters.database import SessionLocal
+from template.adapters.repositories import MemberRepository
 from template.service_layer.image_expense_parser import ParsedImageExpense
+from template.service_layer.quick_capture_service import QuickCaptureService
 
 PARSER = "template.service_layer.expense_draft_service.parse_image_expense"
 URL = "/api/v1/quick-capture"
@@ -36,9 +40,7 @@ def _capture(client, headers) -> dict:
 
 
 def _choose(client, headers, draft_id, option, description=None):
-    return client.post(
-        f"{URL}/{draft_id}/choose", json={"option": option, "description": description}, headers=headers
-    )
+    return client.post(f"{URL}/{draft_id}/choose", json={"option": option, "description": description}, headers=headers)
 
 
 def _rows(sql: str, **params):
@@ -154,3 +156,67 @@ def test_someone_elses_draft_is_not_found(client, auth_headers, primary_group_id
     other = _headers(client, {"Authorization": f"Bearer {login['access_token']}"})
 
     assert _choose(client, other, data["draftId"], "Cancelar").status_code == 404
+
+
+def test_a_label_keeps_meaning_the_same_group_when_the_ranking_moves(client, auth_headers, primary_group_id):
+    """Same name and size: the menu offers the most used one, and then the other one takes over."""
+    headers = _headers(client, auth_headers)
+    me = client.get("/api/v1/members/me", headers=auth_headers).json()["data"]["id"]
+    twin = client.post("/api/v1/groups/", json={"name": "Test Group"}, headers=auth_headers).json()["data"]["id"]
+
+    def use(group_id, times):
+        for n in range(times):
+            r = client.post(
+                f"/api/v1/groups/{group_id}/expenses/",
+                json={
+                    "description": f"Uso {n}",
+                    "amount": 10 + n,
+                    "date": date.today().isoformat(),
+                    "category": {"name": "otros"},
+                    "payerId": me,
+                    "paymentType": "debit",
+                    "installments": 1,
+                    "splitStrategy": {"type": "equal"},
+                },
+                headers=auth_headers,
+            )
+            assert r.status_code == 201, r.text
+
+    use(twin, 1)
+    data = _capture(client, headers)
+    assert data["options"][0] == "Test Group · $5.000 c/u (2)"
+    use(primary_group_id, 3)
+
+    _choose(client, headers, data["draftId"], data["options"][0], "Zapatillas")
+
+    assert _rows("SELECT group_id FROM expenses WHERE description = 'Zapatillas'") == [(twin,)]
+
+
+def test_two_choices_at_once_create_one_expense(client, auth_headers, primary_group_id):
+    """The loser read the draft as pending before waiting for the lock: it must look again."""
+    data = _capture(client, _headers(client, auth_headers))
+    both_read = threading.Barrier(2)
+    original = QuickCaptureService._group_for_label  # pylint: disable=protected-access
+
+    def together(self, *args):
+        group_id = original(self, *args)
+        both_read.wait(timeout=10)
+        return group_id
+
+    messages = []
+
+    def choose():
+        with SessionLocal() as session:
+            member = MemberRepository(session).get_member_by_email("tester@example.com")
+            service = QuickCaptureService(session)
+            messages.append(service.choose(member, data["draftId"], data["options"][0], "", BackgroundTasks()))
+
+    with patch.object(QuickCaptureService, "_group_for_label", together):
+        threads = [threading.Thread(target=choose) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+
+    assert sorted(messages) == ["Ese borrador ya se resolvió", "Gasto creado · $5.000 · Test Group"]
+    assert len(_rows("SELECT id FROM expenses")) == 1

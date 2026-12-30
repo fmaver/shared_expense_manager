@@ -98,13 +98,6 @@ def test_push_body():
 
 
 def test_option_labels_tell_apart_two_groups_that_read_the_same():
-    def group(group_id):
-        return GroupCandidate(group_id, "Viaje", "regular", 2, 0, 0)
+    labels = option_labels([_g(9, "Viaje"), _g(4, "Viaje"), _g(5, "Casa")], 1000, "ARS")
 
-    labels = option_labels([group(9), group(4)], 1000, "ARS")
-
-    assert {label: c.group_id for label, c in labels.items()} == {
-        "Viaje · $500 c/u (2)": 9,
-        "Viaje · $500 c/u": 4,
-    }
-    assert list(labels) == ["Viaje · $500 c/u (2)", "Viaje · $500 c/u"]
+    assert labels == {4: "Viaje · $500 c/u", 5: "Casa · $500 c/u", 9: "Viaje · $500 c/u (2)"}

@@ -57,7 +57,6 @@ from template.service_layer.push_service import PushService
 from template.service_layer.quick_capture_text import (
     GroupCandidate,
     money_text,
-    option_label,
     option_labels,
     pending_push_body,
     pick_options,
@@ -127,8 +126,7 @@ class QuickCaptureService:
         amount = float(draft.amount or 0)
         currency = draft.currency or "ARS"
         actions = [
-            QuickCaptureAction(label=label, action="confirm", group_id=c.group_id)
-            for label, c in option_labels(options, amount, currency).items()
+            QuickCaptureAction(label=label, action="confirm", group_id=c.group_id) for label, c in options.items()
         ]
         group_labels = [a.label for a in actions]
         actions.append(QuickCaptureAction(label=KEEP_LABEL, action="keep"))
@@ -141,7 +139,7 @@ class QuickCaptureService:
             payment_type=draft.payment_type or "debit",
             installments=draft.installments or 1,
         )
-        warning = self._similar_warning(draft, options)
+        warning = self._similar_warning(draft, list(options.values()))
         return QuickCaptureResult(
             draft_id=draft.id,
             status="read",
@@ -157,10 +155,10 @@ class QuickCaptureService:
 
     def _store_and_read(
         self, member: Member, image: bytes, mime: str
-    ) -> tuple[ExpenseDraftModel, Optional[list[GroupCandidate]]]:
+    ) -> tuple[ExpenseDraftModel, Optional[dict[str, GroupCandidate]]]:
         """Validate, save the draft with its image, read it and fill it in.
 
-        Returns the draft and its ranked group options, or None for options when the image
+        Returns the draft and its ranked group options by menu label, or None for options when the image
         could not be read (no amount). Shared by the shortcut and the app's "Dejar para después".
         """
         mime = normalise_mime(mime)
@@ -200,10 +198,12 @@ class QuickCaptureService:
             self._drafts.commit()
             return draft, None
 
-        options = pick_options(self._candidates(member, category), payment_type)
+        candidates = self._candidates(member, category)
+        options = pick_options(candidates, payment_type)
+        labels = option_labels(candidates, float(read.amount), draft.currency)
         draft.suggested_group_id = options[0].group_id if options else None
         self._drafts.commit()
-        return draft, options
+        return draft, {labels[option.group_id]: option for option in options}
 
     def _candidates(self, member: Member, category: str) -> list[GroupCandidate]:
         """The member's non-archived groups (personal included), with recent-use counts."""
@@ -296,15 +296,11 @@ class QuickCaptureService:
         return draft
 
     def _group_for_label(self, member: Member, draft: ExpenseDraftModel, label: str) -> Optional[int]:
-        """The group behind a menu label, or None when it can't be told for sure."""
-        amount, currency = float(draft.amount or 0), draft.currency or "ARS"
-        candidates = self._candidates(member, draft.category or "otros")
-        offered = option_labels(pick_options(candidates, draft.payment_type or "debit"), amount, currency)
-        if label in offered:
-            return offered[label].group_id
-        # The ranking may have moved since the menu was shown (another capture confirmed).
-        matches = [c for c in candidates if option_label(c, amount, currency) == label]
-        return matches[0].group_id if len(matches) == 1 else None
+        """The group behind a menu label, or None when no group reads like that any more."""
+        labels = option_labels(
+            self._candidates(member, draft.category or "otros"), float(draft.amount or 0), draft.currency or "ARS"
+        )
+        return next((group_id for group_id, text in labels.items() if text == label), None)
 
     # ------------------------------------------------------------------ confirm
 

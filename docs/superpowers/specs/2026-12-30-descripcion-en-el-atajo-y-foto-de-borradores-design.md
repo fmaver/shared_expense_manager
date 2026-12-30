@@ -16,7 +16,8 @@ miniatura, cuando es lo que hace falta mirar antes de elegir el grupo.
 - `POST /quick-capture/{id}/choose` recibe el texto tocado y la descripción, y hace lo que corresponda.
   El atajo pasa de dos bucles y tres ramas a un solo pedido final.
 - Se compara por texto porque es lo que devuelve "Elegir de la lista". Si dos grupos se leen igual, el
-  segundo lleva "(2)". Si el texto no identifica un solo grupo, no se crea nada.
+  segundo lleva "(2)", numerado entre todos tus grupos para que no cambie si cambia el orden. Si
+  ningún grupo se lee así, no se crea nada.
 - Sin migración. Las copias instaladas siguen andando: `actions` y los endpoints viejos no cambian.
 
 ## Borradores (app)

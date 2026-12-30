@@ -53,21 +53,23 @@ def option_label(candidate: GroupCandidate, amount: float, currency: str) -> str
     return f"{candidate.name} · {_money(share, currency)} c/u"
 
 
-def option_labels(options: list[GroupCandidate], amount: float, currency: str) -> dict[str, GroupCandidate]:
-    """Each option under its menu label, in the given order.
+def option_labels(candidates: list[GroupCandidate], amount: float, currency: str) -> dict[int, str]:
+    """The menu label of every group of the member, by group id.
 
     The shortcut answers with the label it was shown, so two groups that read the same (same
-    name, same size) get a "(2)": otherwise the expense could land in the other one.
+    name, same size) get a "(2)": otherwise the expense could land in the other one. Pass **all**
+    the groups, not only the offered ones: the ranking moves between the menu and the answer,
+    and a label must keep meaning the same group.
     """
-    names: dict[int, str] = {}
-    for option in sorted(options, key=lambda c: c.group_id):
-        label = base = option_label(option, amount, currency)
+    labels: dict[int, str] = {}
+    for candidate in sorted(candidates, key=lambda c: c.group_id):
+        label = base = option_label(candidate, amount, currency)
         repeat = 2
-        while label in names.values():
+        while label in labels.values():
             label = f"{base} ({repeat})"
             repeat += 1
-        names[option.group_id] = label
-    return {names[option.group_id]: option for option in options}
+        labels[candidate.group_id] = label
+    return labels
 
 
 def payment_text(payment_type: str, installments: int) -> str:
