@@ -484,3 +484,120 @@ def test_personal_fixed_template_counts_as_one_purchase(client, auth_headers, pr
     data = _search(client, auth_headers, "kiosco fijo")
     assert len(data["results"]) == 52
     assert data["hasMore"] is False
+
+
+# --- Ingresos -------------------------------------------------------------------------------------
+
+
+def _variable_income(client, headers, label, amount, year=2026, month=5, currency="ARS"):
+    r = client.post(
+        "/api/v1/personal/income/variable",
+        json={"label": label, "amount": amount, "year": year, "month": month, "currency": currency},
+        headers=headers,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["data"]
+
+
+def _recurring_income(client, headers, label, amount, start_year=2026, start_month=1):
+    r = client.post(
+        "/api/v1/personal/income/recurring",
+        json={"label": label, "amount": amount, "startYear": start_year, "startMonth": start_month},
+        headers=headers,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["data"]
+
+
+def _open_months(client, headers, months, year=2026):
+    for month in months:
+        client.get(f"/api/v1/personal/ledger/{year}/{month}", headers=headers)  # materializes
+
+
+def test_finds_variable_income_by_label(client, auth_headers):
+    income = _variable_income(client, auth_headers, "Freelance diseño", 150000.0)
+    [row] = _search(client, auth_headers, "freelance")["results"]
+    assert row["kind"] == "income"
+    assert row["id"] == income["id"]
+    assert row["description"] == "Freelance diseño"
+    assert row["date"] is None
+    assert (row["periodYear"], row["periodMonth"]) == (2026, 5)
+    assert row["recurringTemplateId"] is None
+    assert row["parentExpenseId"] is None
+    assert row["yourShare"] is None
+    assert row["periodSettled"] is None
+    assert row["groupType"] == "personal"
+    assert row["payerName"] == "Tester"
+    assert row["amount"] == 150000.0
+    assert row["currency"] == "ARS"
+
+
+def test_income_matches_without_accents(client, auth_headers):
+    _variable_income(client, auth_headers, "Bonificación anual", 80000.0)
+    assert [r["description"] for r in _search(client, auth_headers, "bonificacion")["results"]] == [
+        "Bonificación anual"
+    ]
+
+
+def test_finds_income_and_expense_by_exact_amount(client, auth_headers, primary_member_id, primary_group_id):
+    _variable_income(client, auth_headers, "Venta bici", 150000.0)
+    _variable_income(client, auth_headers, "Venta casco", 15000.0)
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Heladera", amount=150000.0))
+    results = _search(client, auth_headers, "150.000")["results"]
+    assert sorted(r["kind"] for r in results) == ["expense", "income"]
+    assert {r["description"] for r in results} == {"Venta bici", "Heladera"}
+
+
+def test_income_amount_matches_in_its_own_currency(client, auth_headers):
+    _variable_income(client, auth_headers, "Consultoría", 1000.0, currency="USD")
+    [row] = _search(client, auth_headers, "1000")["results"]
+    assert row["kind"] == "income"
+    assert row["currency"] == "USD"
+
+
+def test_recurring_income_months_share_recurring_template_id(client, auth_headers):
+    template = _recurring_income(client, auth_headers, "Sueldo", 900000.0)
+    _open_months(client, auth_headers, (1, 2, 3))
+    results = _search(client, auth_headers, "sueldo")["results"]
+    assert len(results) == 3
+    assert all(r["kind"] == "income" for r in results)
+    assert {r["recurringTemplateId"] for r in results} == {template["id"]}
+    assert sorted(r["periodMonth"] for r in results) == [1, 2, 3]
+
+
+def test_recurring_income_template_counts_as_one_purchase(client, auth_headers, primary_member_id):
+    personal_group_id = client.get("/api/v1/personal/group", headers=auth_headers).json()["data"]["id"]
+    for i in range(49):
+        _post(
+            client,
+            auth_headers,
+            personal_group_id,
+            _expense(primary_member_id, f"Kiosco ingreso {i}", amount=1.0 + i, when="2025-05-10"),
+        )
+    _recurring_income(client, auth_headers, "Kiosco ingreso mensual", 5000.0)
+    _open_months(client, auth_headers, (1, 2, 3))
+
+    data = _search(client, auth_headers, "kiosco ingreso")
+    assert len(data["results"]) == 52
+    assert data["hasMore"] is False
+
+
+def test_owner_name_term_matches_own_income(client, auth_headers):
+    _variable_income(client, auth_headers, "Sueldo", 900000.0)
+    assert [r["description"] for r in _search(client, auth_headers, "sueldo tester")["results"]] == ["Sueldo"]
+    # Sólo el nombre del dueño: trae todos sus ingresos, como con los fijos personales.
+    assert [r["kind"] for r in _search(client, auth_headers, "tester")["results"]] == ["income"]
+
+
+def test_never_returns_another_members_income(client, auth_headers):
+    stranger = _other_user(client)
+    _variable_income(client, stranger, "Sueldo secreto", 777000.0)
+    assert _search(client, auth_headers, "secreto")["results"] == []
+    assert _search(client, auth_headers, "777.000")["results"] == []
+    assert len(_search(client, stranger, "secreto")["results"]) == 1
+
+
+def test_group_scope_excludes_incomes(client, auth_headers, primary_group_id):
+    _variable_income(client, auth_headers, "Reintegro", 4321.0)
+    assert _search(client, auth_headers, "4321", group_id=primary_group_id)["results"] == []
+    assert len(_search(client, auth_headers, "4321")["results"]) == 1

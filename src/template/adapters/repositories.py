@@ -2247,16 +2247,12 @@ class SearchRepository:
         Capped by *template*: `limit` templates with the most recent matching month, then every
         month of those templates (like the installments of a purchase in `search_expenses`).
         """
-        owner = normalize_python(owner_name)
-        # A term that is part of the owner's name matches every fixed expense, like a payer would.
-        terms = tuple(t for t in query.terms if t not in owner)
-        match = (
-            self._text_match(ParsedQuery(terms=terms, amount=None), RecurringPersonalExpenseInstanceModel.label)
-            if terms
-            else true()  # every term was the owner's name
+        match = self._owner_aware_match(
+            owner_name,
+            query,
+            RecurringPersonalExpenseInstanceModel.label,
+            RecurringPersonalExpenseInstanceModel.amount,
         )
-        if query.amount is not None:
-            match = or_(match, func.abs(RecurringPersonalExpenseInstanceModel.amount - query.amount) < 0.005)
         instance = RecurringPersonalExpenseInstanceModel
         in_group = instance.personal_group_id == personal_group_id
         period = instance.year * 100 + instance.month
@@ -2277,6 +2273,48 @@ class SearchRepository:
             .order_by(instance.year.desc(), instance.month.desc(), instance.id.desc())
             .all()
         )
+
+    def search_incomes(
+        self, personal_group_id: int, owner_name: str, query: ParsedQuery, limit: int
+    ) -> list[IncomeInstanceModel]:
+        """Income months (recurring snapshots and one-offs). The owner's name counts as the payer.
+
+        Capped like `search_personal_fixed`: every month of a recurring income is one key; a
+        one-off is its own key (its negated id, so it cannot collide with a template id).
+        """
+        income = IncomeInstanceModel
+        match = self._owner_aware_match(owner_name, query, income.label, income.amount)
+        in_group = income.personal_group_id == personal_group_id
+        period = income.year * 100 + income.month
+        key = case((income.recurring_income_id.is_not(None), income.recurring_income_id), else_=-income.id)
+        keys = [
+            row.key
+            for row in self.session.query(key.label("key"))
+            .filter(in_group, match)
+            .group_by(key)
+            .order_by(func.max(period).desc(), func.max(income.id).desc())
+            .limit(limit)
+            .all()
+        ]
+        if not keys:
+            return []
+        return (
+            self.session.query(income)
+            .filter(in_group, key.in_(keys))
+            .order_by(income.year.desc(), income.month.desc(), income.id.desc())
+            .all()
+        )
+
+    def _owner_aware_match(self, owner_name: str, query: ParsedQuery, label_col, amount_col):
+        """Match on `label_col` for rows that belong to `owner_name` and have no payer of their own:
+        a term that is part of the owner's name matches every row, like a payer would (all terms
+        being the owner's name matches them all). A numeric query also matches the exact amount."""
+        owner = normalize_python(owner_name)
+        terms = tuple(t for t in query.terms if t not in owner)
+        match = self._text_match(ParsedQuery(terms=terms, amount=None), label_col) if terms else true()
+        if query.amount is not None:
+            match = or_(match, func.abs(amount_col - query.amount) < 0.005)
+        return match
 
 
 class ExpenseDraftRepository:

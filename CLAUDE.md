@@ -281,7 +281,7 @@ All routes under `/api/v1` except monitor and webhook.
 - `GET /join/resolve/{token}` also returns `alreadyMember` when called with a JWT
 
 **Search** `/api/v1/search`
-- `GET /expenses?q=&groupId=` — text (every word in description or payer name, accent-insensitive) or exact amount; your groups (archived included) + your personal group, or only `groupId` (403 if not a member). One row per installment with its period and `periodSettled`. Excludes `balance`/`prestamo`. Max 50 *purchases* (a credit purchase's cuotas, or every month of one recurring template — `recurringTemplateId` — count once, ranked by latest occurrence), `hasMore`.
+- `GET /expenses?q=&groupId=` — text (every word in description or payer name, accent-insensitive) or exact amount (in the row's own currency); your groups (archived included) + your personal group, or only `groupId` (403 if not a member). Three `kind`s: `expense` (one row per installment with its period and `periodSettled`), `recurring_personal` (personal fixed-expense months) and `income` (`income_instances`: recurring snapshots and one-offs). The last two have no date and appear only when your own personal group is in scope; your own name counts as their payer. Excludes `balance`/`prestamo`. Max 50 *purchases* (a credit purchase's cuotas, or every month of one recurring template — `recurringTemplateId`, namespaced by `kind` since the templates live in different tables — count once, ranked by latest occurrence), `hasMore`. Recurring months exist only once someone opened that month (materialized on ledger load), so an unopened month is not found.
 
 **Categories** `/api/v1/categories`
 - `GET /`, `GET /with-emojis`
