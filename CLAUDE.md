@@ -285,7 +285,7 @@ All routes under `/api/v1` except monitor and webhook.
 
 **Personal income** `/api/v1/personal/income`
 - `POST /variable`, `PATCH /variable/{id}` take an optional `incomeDate`, which decides the entry's year/month. Without it (older clients) the entry is dated today if today is in the given month, else left NULL ("Sin fecha"). Recurring snapshots never have a date (400 on PATCH)
-- `GET /similar?date=&amount=&label=&currency=` — possible duplicates: same amount and currency, and same day or same label within the month
+- `GET /similar?date=&amount=&label=&currency=` — possible duplicates, closest amount first: same currency and same label within the month (amount within 5%) or same day (within 1%). `GET /groups/{id}/expenses/similar` follows the same margins (`domain/similarity.py`)
 
 **Categories** `/api/v1/categories`
 - `GET /`, `GET /with-emojis`

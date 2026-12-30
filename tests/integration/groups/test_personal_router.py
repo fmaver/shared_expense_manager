@@ -267,7 +267,7 @@ def test_similar_incomes(client, auth_headers):
     assert _similar(client, auth_headers, date="2026-11-02", label=" freelance LOGO ") == [income["id"]]  # same label
     assert not _similar(client, auth_headers, date="2026-11-02", label="Otro")
     assert not _similar(client, auth_headers, date="2026-12-15")
-    assert not _similar(client, auth_headers, amount=20001)
+    assert not _similar(client, auth_headers, amount=25000)
     assert not _similar(client, auth_headers, currency="USD")
 
 
@@ -279,6 +279,19 @@ def test_similar_incomes_sees_recurring_in_an_unopened_month(client, auth_header
         headers=auth_headers,
     )
     assert len(_similar(client, auth_headers, date="2027-01-02", label="sueldo", amount=1000)) == 1
+
+
+def test_similar_incomes_allow_a_small_amount_margin(client, auth_headers):
+    """5% when the label matches, 1% when only the day does."""
+    client.post(
+        "/api/v1/personal/income/variable",
+        json={"year": 2026, "month": 11, "label": "Freelance", "amount": 100.0, "incomeDate": "2026-11-15"},
+        headers=auth_headers,
+    )
+    assert len(_similar(client, auth_headers, date="2026-11-20", label="freelance", amount=96)) == 1
+    assert _similar(client, auth_headers, date="2026-11-20", label="freelance", amount=94) == []
+    assert len(_similar(client, auth_headers, date="2026-11-15", label="otro", amount=99.99)) == 1
+    assert _similar(client, auth_headers, date="2026-11-15", label="otro", amount=97) == []
 
 
 def test_similar_incomes_are_private(client, auth_headers):

@@ -66,6 +66,12 @@ from template.domain.schemas.expense import (
     SplitStrategySchema,
 )
 from template.domain.schemas.member import MemberUpdate
+from template.domain.similarity import (
+    SAME_DAY_MARGIN,
+    SAME_NAME_MARGIN,
+    amount_gap,
+    is_close_amount,
+)
 from template.service_layer.search_query import ACCENTS_FROM, ACCENTS_TO, ParsedQuery
 from template.service_layer.search_query import normalize as normalize_python
 
@@ -663,20 +669,20 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
         row's own `amount` — a credit parent row's `amount` is just one installment's share, so
         a credit purchase of N cuotas is reconstructed as `amount * installments` first:
 
-        - same date + same purchase total, regardless of which monthly share the row landed in.
+        - same date + nearly the same purchase total (`SAME_DAY_MARGIN`), regardless of which
+          monthly share the row landed in.
           A credit expense is filed a month ahead of its own `date` (see CLAUDE.md), so pinning
           this signal to the requested year/month would miss every credit purchase dated in that
           month — which is exactly the case this exists to catch.
-        - same purchase total + same description (the trailing " (n/N)" installment suffix
+        - close purchase total (`SAME_NAME_MARGIN`) + same description (the trailing " (n/N)" installment suffix
           stripped before comparing), scoped to the month the new expense would land in: its own
           month, or the next one if it turns out to be credit. The payment type of the
           not-yet-created expense isn't known here, so both candidate months are considered
           instead of guessing.
 
         Both signals are restricted to the same `currency` — a same-looking amount in a
-        different currency is not a duplicate.
+        different currency is not a duplicate. The closest amount comes first: callers show one.
         """
-        tolerance = 0.005
         next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
         normalized_query_description = _strip_installment_suffix(description).strip().lower()
 
@@ -694,7 +700,7 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
             .all()
         )
         matches: Dict[int, ExpenseModel] = {
-            e.id: e for e in date_candidates if abs(purchase_total(e) - amount) < tolerance
+            e.id: e for e in date_candidates if is_close_amount(purchase_total(e), amount, SAME_DAY_MARGIN)
         }
 
         description_candidates = (
@@ -713,11 +719,11 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
         )
         for e in description_candidates:
             same_description = _strip_installment_suffix(e.description).strip().lower() == normalized_query_description
-            same_total = abs(purchase_total(e) - amount) < tolerance
-            if same_description and same_total:
+            if same_description and is_close_amount(purchase_total(e), amount, SAME_NAME_MARGIN):
                 matches[e.id] = e
 
-        return [self._to_domain_expense(e) for e in matches.values()]
+        closest_first = sorted(matches.values(), key=lambda e: amount_gap(purchase_total(e), amount))
+        return [self._to_domain_expense(e) for e in closest_first]
 
     def count_recent_expenses_by_group(
         self, payer_id: int, since: date, category: Optional[str] = None
@@ -1509,13 +1515,20 @@ class IncomeRepository:
     ) -> list[IncomeInstance]:
         """Income entries that may be duplicates of a new one-off — same signals as `find_similar_expenses`.
 
-        Same amount and currency, and either the same day or the same label within the month
-        (recurring snapshots included).
+        Same currency, and either the same day or the same label within the month (recurring
+        snapshots included), each with its own amount margin. The closest amount comes first.
         """
         normalized_label = label.strip().lower()
         month_incomes = self.list_instances_for_month(personal_group_id, income_date.year, income_date.month)
-        same_amount = [i for i in month_incomes if i.currency == currency and abs(i.amount - amount) < 0.005]
-        return [i for i in same_amount if income_date == i.income_date or i.label.strip().lower() == normalized_label]
+
+        def matches(income: IncomeInstance) -> bool:
+            if income.currency != currency:
+                return False
+            if income.label.strip().lower() == normalized_label:
+                return is_close_amount(income.amount, amount, SAME_NAME_MARGIN)
+            return income.income_date == income_date and is_close_amount(income.amount, amount, SAME_DAY_MARGIN)
+
+        return sorted(filter(matches, month_incomes), key=lambda i: amount_gap(i.amount, amount))
 
     def update_instance(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,

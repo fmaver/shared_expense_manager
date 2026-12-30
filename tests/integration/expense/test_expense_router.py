@@ -23,7 +23,7 @@ def test_create_expense_requires_auth(client, primary_group_id):
     assert r.status_code == 401
 
 
-def test_create_expense(client, auth_headers, primary_member_id, primary_group_id):
+def test_create_expense(client, auth_headers, primary_group_id, primary_member_id):
     r = client.post(
         f"/api/v1/groups/{primary_group_id}/expenses/",
         json=_expense_payload(payer_id=primary_member_id),
@@ -383,3 +383,35 @@ def test_similar_skips_credit_installment_children(client, auth_headers, primary
     assert r.status_code == 200
     assert len(r.json()["data"]) == 1
     assert r.json()["data"][0]["installmentNo"] == 1
+
+
+# --- Amount margin: 5% when the name matches, 1% when only the day does ---
+
+
+@pytest.mark.parametrize(
+    "amount, description, dt, found",
+    [
+        (1499.99, "supermercado", "2026-05-20", True),
+        (1575.0, "supermercado", "2026-05-20", True),
+        (1425.0, "supermercado", "2026-05-20", True),
+        (1600.0, "supermercado", "2026-05-20", False),
+        (1510.0, "agua", "2026-05-15", True),
+        (1560.0, "agua", "2026-05-15", False),
+        (1499.99, "agua", "2026-05-20", False),
+    ],
+)
+def test_similar_amount_margin(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+    client, auth_headers, primary_member_id, primary_group_id, amount, description, dt, found
+):
+    """1500 "supermercado" on 2026-05-15 against a nearly equal amount."""
+    _create_expense(client, auth_headers, primary_group_id, primary_member_id)
+    r = _get_similar(client, auth_headers, primary_group_id, amount, description, dt=dt)
+    assert bool(r.json()["data"]) is found
+
+
+def test_similar_puts_the_closest_amount_first(client, auth_headers, primary_member_id, primary_group_id):
+    """Callers show only the first match."""
+    for amount in (1450.0, 1500.0, 1540.0):
+        _create_expense(client, auth_headers, primary_group_id, primary_member_id, amount=amount)
+    r = _get_similar(client, auth_headers, primary_group_id, 1501.0, "supermercado", dt="2026-05-20")
+    assert [e["amount"] for e in r.json()["data"]] == [1500.0, 1540.0, 1450.0]
