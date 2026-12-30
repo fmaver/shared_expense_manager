@@ -46,7 +46,7 @@ Receta armada y probada en un iPhone (iOS en inglés). Cada acción va con su no
    sigue andando igual (ver "Versión anterior").
 
 9. **Get Dictionary Value** (Obtener valor del diccionario) clave `data` en Contents of URL, y **Set Variable** `respuesta`.
-10. **Get Dictionary Value** clave `message` en `respuesta`, y un **If** (Si): Dictionary Value **has any value** (tiene algún valor). Adentro: **Show Notification** (Mostrar notificación) con ese Dictionary Value y **Stop This Shortcut** (Detener este atajo). Cerrá con **End If**. (`message` sólo viene cuando no se pudo leer la captura: queda en borradores.)
+10. **Get Dictionary Value** clave `message` en `respuesta`, y un **If** (Si): Dictionary Value **has any value** (tiene algún valor). Adentro: **Show Notification** (Mostrar notificación) con ese Dictionary Value y **Stop This Shortcut** (Detener este atajo). Cerrá con **End If**. (`message` sólo viene cuando no hay nada para elegir: no se pudo leer la captura y quedó en borradores, o no tenía ningún gasto —un toque sin querer— y no se guardó.)
 11. **Get Dictionary Value** clave `prompt` en `respuesta`, y **Set Variable** `titulo`.
 12. **Get Dictionary Value** clave `options` en `respuesta`.
 13. **Choose from List** (Elegir de la lista) con ese Dictionary Value, y **Prompt** = `titulo`. (No uses "Elegir del menú": sus ítems son fijos.)

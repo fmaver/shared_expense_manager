@@ -36,7 +36,10 @@ from template.domain.schemas.expense import (
     SplitStrategySchema,
 )
 from template.service_layer.expense_service import ExpenseService
-from template.service_layer.image_expense_parser import parse_image_expense
+from template.service_layer.image_expense_parser import (
+    NoExpenseInImage,
+    parse_image_expense,
+)
 from template.service_layer.income_dates import today_in_buenos_aires
 from template.service_layer.member_service import MemberService
 from template.service_layer.quick_expense_parser import parse_quick_expense
@@ -2365,7 +2368,10 @@ def handle_image_expense(  # pylint: disable=too-many-arguments,too-many-positio
         return [msg], estado_actual_usuario
 
     categories = Category.get_user_categories()
-    parsed = parse_image_expense(image_bytes, mime_type, categories)
+    try:
+        parsed = parse_image_expense(image_bytes, mime_type, categories)
+    except NoExpenseInImage:
+        parsed = None
 
     if parsed is None or parsed.amount is None:
         msg = text_message(

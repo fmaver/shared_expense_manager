@@ -9,10 +9,14 @@ from sqlalchemy import text
 
 from template.adapters.database import SessionLocal
 from template.adapters.repositories import MemberRepository
-from template.service_layer.image_expense_parser import ParsedImageExpense
+from template.service_layer.image_expense_parser import (
+    NoExpenseInImage,
+    ParsedImageExpense,
+)
 from template.service_layer.quick_capture_service import QuickCaptureService
 
 PARSER = "template.service_layer.expense_draft_service.parse_image_expense"
+PUSH = "template.service_layer.push_service.PushService.send_if_subscribed"
 URL = "/api/v1/quick-capture"
 EDIT = "✏️ Cambiar la descripción"
 
@@ -220,3 +224,27 @@ def test_two_choices_at_once_create_one_expense(client, auth_headers, primary_gr
 
     assert sorted(messages) == ["Ese borrador ya se resolvió", "Gasto creado · $5.000 · Test Group"]
     assert len(_rows("SELECT id FROM expenses")) == 1
+
+
+def test_a_picture_without_an_expense_is_discarded_without_push(client, auth_headers, primary_group_id):
+    """An accidental double tap: the reader answered, and there is nothing to keep."""
+    headers = _headers(client, auth_headers)
+    with patch(PARSER, side_effect=NoExpenseInImage("nothing")), patch(PUSH) as push:
+        r = client.post(URL, files={"file": ("shot.png", b"\x89PNG\r\n\x1a\nfake", "image/png")}, headers=headers)
+
+    data = r.json()["data"]
+    assert (data["status"], data["actions"], data["options"]) == ("no_expense", [], [])
+    assert data["message"] == "No vi ningún gasto en la captura. No se guardó nada"
+    push.assert_not_called()
+    assert _rows("SELECT status, image FROM expense_drafts") == [("discarded", None)]
+
+
+def test_saving_for_later_from_the_app_keeps_any_picture(client, auth_headers):
+    with patch(PARSER, side_effect=NoExpenseInImage("nothing")):
+        r = client.post(
+            "/api/v1/drafts",
+            files={"file": ("shot.png", b"\x89PNG\r\n\x1a\nfake", "image/png")},
+            headers=auth_headers,
+        )
+    assert r.status_code == 201, r.text
+    assert _rows("SELECT status FROM expense_drafts") == [("pending",)]

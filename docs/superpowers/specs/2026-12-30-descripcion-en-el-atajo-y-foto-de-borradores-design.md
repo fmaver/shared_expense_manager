@@ -20,6 +20,14 @@ miniatura, cuando es lo que hace falta mirar antes de elegir el grupo.
   ningún grupo se lee así, no se crea nada.
 - Sin migración. Las copias instaladas siguen andando: `actions` y los endpoints viejos no cambian.
 
+## Toque sin querer
+
+- Hasta ahora toda captura sin monto quedaba en borradores. El lector ahora dice además si la imagen
+  muestra un gasto; si no, el atajo descarta y avisa. Ante la duda contesta que sí.
+- Si el lector falla, o hay un comprobante cuyo monto no se lee, sigue quedando en borradores.
+- "Dejar para después" desde la app guarda siempre: ahí la foto se eligió.
+- Anda con los atajos ya instalados: usa el `message` que ya muestran.
+
 ## Borradores (app)
 
 - La miniatura abre la foto entera; un toque acerca donde se tocó. También en la hoja de carga.

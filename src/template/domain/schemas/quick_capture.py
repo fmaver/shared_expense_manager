@@ -50,7 +50,7 @@ class QuickCaptureResult(CamelCaseModel):
     """
 
     draft_id: int
-    status: Literal["read", "unreadable"]
+    status: Literal["read", "unreadable", "no_expense"]
     summary: str
     warning: Optional[str] = None
     actions: list[QuickCaptureAction]

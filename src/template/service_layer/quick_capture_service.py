@@ -3,7 +3,7 @@
 Nothing is created without an explicit choice. A capture only stores a draft (with its image)
 and answers with a summary and a menu; the expense exists once the person taps a group. An
 image that cannot be read is kept as a pending draft too, so nothing taken from the phone is
-lost.
+lost; only a picture the reader says has no expense at all (an accidental tap) is discarded.
 
 **Confirm creates exactly one expense, even when called twice at once** (double tap, network
 retry). The draft row is locked with ``SELECT ... FOR UPDATE`` and its status is checked inside
@@ -52,6 +52,7 @@ from template.service_layer.expense_draft_service import (
 )
 from template.service_layer.expense_service import ExpenseService
 from template.service_layer.group_service import GroupService
+from template.service_layer.image_expense_parser import NoExpenseInImage
 from template.service_layer.member_service import MemberService
 from template.service_layer.push_service import PushService
 from template.service_layer.quick_capture_text import (
@@ -72,6 +73,8 @@ CONFIRMED = "confirmed"
 DISCARDED = "discarded"
 
 UNREADABLE_SUMMARY = "Captura sin leer"
+NO_EXPENSE_SUMMARY = "Sin gasto"
+NO_EXPENSE_MESSAGE = "No vi ningún gasto en la captura. No se guardó nada"
 UNREADABLE_MESSAGE = "No pude leerla, quedó en borradores"
 KEEP_LABEL = "Editar en la app"
 DISCARD_LABEL = "Cancelar"
@@ -111,7 +114,16 @@ class QuickCaptureService:
 
     def capture(self, member: Member, image: bytes, mime: str) -> QuickCaptureResult:
         """Store and read a screenshot; answer the summary and the menu. Creates no expense."""
-        draft, options = self._store_and_read(member, image, mime)
+        draft, options = self._store_and_read(member, image, mime, discard_if_no_expense=True)
+        if draft.status == DISCARDED:
+            return QuickCaptureResult(
+                draft_id=draft.id,
+                status="no_expense",
+                summary=NO_EXPENSE_SUMMARY,
+                warning=None,
+                actions=[],
+                message=NO_EXPENSE_MESSAGE,
+            )
         if options is None:
             self.notify_pending(member.id)
             return QuickCaptureResult(
@@ -154,12 +166,16 @@ class QuickCaptureService:
         )
 
     def _store_and_read(
-        self, member: Member, image: bytes, mime: str
+        self, member: Member, image: bytes, mime: str, discard_if_no_expense: bool = False
     ) -> tuple[ExpenseDraftModel, Optional[dict[str, GroupCandidate]]]:
         """Validate, save the draft with its image, read it and fill it in.
 
         Returns the draft and its ranked group options by menu label, or None for options when the image
         could not be read (no amount). Shared by the shortcut and the app's "Dejar para después".
+
+        `discard_if_no_expense` is for the shortcut, which a double tap can fire by accident: when
+        the reader answers that the picture has no expense, the draft is discarded. If the reader
+        failed, or there is an expense it can't make out, the draft always stays.
         """
         mime = normalise_mime(mime)
         try:
@@ -173,6 +189,11 @@ class QuickCaptureService:
 
         try:
             read = build_expense_draft(image, mime)
+        except NoExpenseInImage:
+            read = None
+            if discard_if_no_expense:
+                self.discard(member, draft.id)
+                return draft, None
         except ValueError as exc:
             logger.info("Quick capture draft %s unreadable: %s", draft.id, exc)
             read = None
