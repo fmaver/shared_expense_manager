@@ -1,6 +1,7 @@
 """PersonalLedgerService — computes a member's personal financial ledger for a given month."""
 
 import logging
+from datetime import date
 
 from template.adapters.repositories import (
     GroupRepository,
@@ -299,6 +300,22 @@ class PersonalLedgerService:
             )
         return paid, shares_out
 
+    def find_similar_incomes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        personal_group_id: int,
+        owner_member_id: int,
+        income_date: date,
+        amount: float,
+        label: str,
+        currency: str = "ARS",
+    ) -> list[IncomeInstance]:
+        """Possible duplicates of a new one-off income.
+
+        The month may never have been opened, so its recurring incomes are materialized first.
+        """
+        self._materialize_recurring_income(personal_group_id, owner_member_id, income_date.year, income_date.month)
+        return self._income_repo.find_similar_incomes(personal_group_id, income_date, amount, label, currency)
+
     def _materialize_recurring_income(
         self, personal_group_id: int, owner_member_id: int, year: int, month: int
     ) -> None:
@@ -356,6 +373,7 @@ class PersonalLedgerService:
             year=instance.year,
             month=instance.month,
             source=instance.source,
+            income_date=instance.income_date,
             recurring_income_id=instance.recurring_income_id,
             label=instance.label,
             amount=instance.amount,

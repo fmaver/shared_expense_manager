@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import Field
@@ -35,6 +35,7 @@ class IncomeInstance(CamelCaseModel):
     year: int
     month: int
     source: Literal["recurring", "variable"]
+    income_date: Optional[date] = None
     recurring_income_id: Optional[int] = None
     label: str = Field(..., min_length=1, max_length=255)
     amount: float = Field(..., gt=0)

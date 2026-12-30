@@ -1465,8 +1465,9 @@ class IncomeRepository:
         label: str,
         amount: float,
         currency: str = "ARS",
+        income_date: Optional[date] = None,
     ) -> IncomeInstance:
-        """Create a one-off variable income entry for a specific month."""
+        """Create a one-off variable income entry for a specific month (`income_date` falls inside it)."""
         model = IncomeInstanceModel(
             personal_group_id=personal_group_id,
             owner_member_id=owner_member_id,
@@ -1474,6 +1475,7 @@ class IncomeRepository:
             month=month,
             source="variable",
             recurring_income_id=None,
+            income_date=income_date,
             label=label,
             amount=amount,
             currency=currency,
@@ -1502,14 +1504,28 @@ class IncomeRepository:
         model = self.session.query(IncomeInstanceModel).filter(IncomeInstanceModel.id == instance_id).first()
         return self._instance_to_domain(model) if model else None
 
-    def update_instance(
+    def find_similar_incomes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, personal_group_id: int, income_date: date, amount: float, label: str, currency: str = "ARS"
+    ) -> list[IncomeInstance]:
+        """Income entries that may be duplicates of a new one-off — same signals as `find_similar_expenses`.
+
+        Same amount and currency, and either the same day or the same label within the month
+        (recurring snapshots included).
+        """
+        normalized_label = label.strip().lower()
+        month_incomes = self.list_instances_for_month(personal_group_id, income_date.year, income_date.month)
+        same_amount = [i for i in month_incomes if i.currency == currency and abs(i.amount - amount) < 0.005]
+        return [i for i in same_amount if income_date == i.income_date or i.label.strip().lower() == normalized_label]
+
+    def update_instance(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         instance_id: int,
         label: Optional[str] = None,
         amount: Optional[float] = None,
         currency: Optional[str] = None,
+        income_date: Optional[date] = None,
     ) -> IncomeInstance:
-        """Update label, amount and/or currency on an income instance."""
+        """Update an income instance. A new `income_date` also moves it to that day's month."""
         model = self.session.query(IncomeInstanceModel).filter(IncomeInstanceModel.id == instance_id).first()
         if not model:
             raise ValueError(f"IncomeInstance {instance_id} not found")
@@ -1519,6 +1535,10 @@ class IncomeRepository:
             model.amount = amount
         if currency is not None:
             model.currency = currency
+        if income_date is not None:
+            model.income_date = income_date
+            model.year = income_date.year
+            model.month = income_date.month
         self.session.flush()
         self.session.commit()
         return self._instance_to_domain(model)
@@ -1569,6 +1589,7 @@ class IncomeRepository:
             year=model.year,
             month=model.month,
             source=model.source,
+            income_date=model.income_date,
             recurring_income_id=model.recurring_income_id,
             label=model.label,
             amount=model.amount,

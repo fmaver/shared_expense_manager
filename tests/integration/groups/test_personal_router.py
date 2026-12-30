@@ -197,3 +197,93 @@ def test_variable_income_crud(client, auth_headers):
         headers=auth_headers,
     )
     assert len(r.json()["data"]) == 0
+
+
+# --- Income dates and similar incomes ---
+
+
+def _create_income(client, headers, **overrides):
+    body = {"year": 2026, "month": 11, "label": "Freelance logo", "amount": 20000.0, "incomeDate": "2026-11-15"}
+    r = client.post("/api/v1/personal/income/variable", json={**body, **overrides}, headers=headers)
+    assert r.status_code == 201, r.text
+    return r.json()["data"]
+
+
+def _similar(client, headers, **overrides):
+    params = {"date": "2026-11-15", "amount": 20000.0, "label": "Freelance logo", **overrides}
+    r = client.get("/api/v1/personal/income/similar", params=params, headers=headers)
+    assert r.status_code == 200, r.text
+    return [i["id"] for i in r.json()["data"]]
+
+
+def test_income_date_decides_the_month(client, auth_headers):
+    """The date wins over year/month, and the ledger carries it."""
+    income = _create_income(client, auth_headers, incomeDate="2026-10-31")
+    assert (income["year"], income["month"], income["incomeDate"]) == (2026, 10, "2026-10-31")
+    ledger = client.get("/api/v1/personal/ledger/2026/10", headers=auth_headers).json()["data"]
+    assert ledger["incomes"][0]["incomeDate"] == "2026-10-31"
+
+
+def test_income_without_date_is_today_or_undated(client, auth_headers, monkeypatch):
+    """Older clients send only the month."""
+    monkeypatch.setattr(
+        "template.service_layer.income_dates.today_in_buenos_aires", lambda: datetime.date(2026, 11, 20)
+    )
+    assert _create_income(client, auth_headers, incomeDate=None)["incomeDate"] == "2026-11-20"
+    assert _create_income(client, auth_headers, incomeDate=None, month=9)["incomeDate"] is None
+
+
+def test_editing_the_date_moves_the_income(client, auth_headers):
+    """Changing the day to another month moves the entry; omitting it leaves it alone."""
+    income = _create_income(client, auth_headers)
+    url = f"/api/v1/personal/income/variable/{income['id']}"
+    kept = client.patch(url, json={"amount": 1.0}, headers=auth_headers).json()["data"]
+    assert kept["incomeDate"] == "2026-11-15"
+    moved = client.patch(url, json={"incomeDate": "2026-12-02"}, headers=auth_headers).json()["data"]
+    assert (moved["year"], moved["month"], moved["incomeDate"]) == (2026, 12, "2026-12-02")
+    assert client.get("/api/v1/personal/ledger/2026/11", headers=auth_headers).json()["data"]["totalIncome"] == 0
+
+
+def test_recurring_income_cannot_take_a_date(client, auth_headers):
+    """A recurring snapshot is identified by its month."""
+    client.post(
+        "/api/v1/personal/income/recurring",
+        json={"label": "Sueldo", "amount": 1000.0, "startYear": 2026, "startMonth": 11},
+        headers=auth_headers,
+    )
+    snapshot = client.get("/api/v1/personal/ledger/2026/11", headers=auth_headers).json()["data"]["incomes"][0]
+    assert snapshot["incomeDate"] is None
+    r = client.patch(
+        f"/api/v1/personal/income/variable/{snapshot['id']}", json={"incomeDate": "2026-12-02"}, headers=auth_headers
+    )
+    assert r.status_code == 400
+
+
+def test_similar_incomes(client, auth_headers):
+    """Same amount and currency, plus same day or same label within the month."""
+    income = _create_income(client, auth_headers)
+    assert _similar(client, auth_headers) == [income["id"]]
+    assert _similar(client, auth_headers, label="Otro") == [income["id"]]  # same day
+    assert _similar(client, auth_headers, date="2026-11-02", label=" freelance LOGO ") == [income["id"]]  # same label
+    assert not _similar(client, auth_headers, date="2026-11-02", label="Otro")
+    assert not _similar(client, auth_headers, date="2026-12-15")
+    assert not _similar(client, auth_headers, amount=20001)
+    assert not _similar(client, auth_headers, currency="USD")
+
+
+def test_similar_incomes_sees_recurring_in_an_unopened_month(client, auth_headers):
+    """The recurring row of a month nobody opened yet still counts."""
+    client.post(
+        "/api/v1/personal/income/recurring",
+        json={"label": "Sueldo", "amount": 1000.0, "startYear": 2026, "startMonth": 11},
+        headers=auth_headers,
+    )
+    assert len(_similar(client, auth_headers, date="2027-01-02", label="sueldo", amount=1000)) == 1
+
+
+def test_similar_incomes_are_private(client, auth_headers):
+    """Someone else's incomes never show up."""
+    _create_income(client, auth_headers)
+    client.post("/api/v1/auth/register", json={"name": "Otra", "email": "otra@example.com", "password": "secret123"})
+    token = client.post("/api/v1/auth/token", data={"username": "otra@example.com", "password": "secret123"}).json()
+    assert not _similar(client, {"Authorization": f"Bearer {token['access_token']}"})

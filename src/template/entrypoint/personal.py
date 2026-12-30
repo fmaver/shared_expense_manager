@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from template.adapters.database import get_db
@@ -17,6 +17,7 @@ from template.dependencies import (
 from template.domain.schema_model import ResponseModel
 from template.domain.schemas.group import GroupMemberResponse, GroupResponse
 from template.domain.schemas.income import (
+    IncomeDate,
     IncomeInstanceResponse,
     PersonalLedgerResponse,
     RecurringIncomeCreate,
@@ -30,6 +31,7 @@ from template.domain.schemas.income import (
 )
 from template.service_layer.auth_service import get_current_member
 from template.service_layer.group_service import GroupService
+from template.service_layer.income_dates import resolve_income_period
 
 router = APIRouter(prefix="/personal", tags=["Personal"])
 
@@ -78,6 +80,7 @@ def _instance_to_response(instance) -> IncomeInstanceResponse:
         year=instance.year,
         month=instance.month,
         source=instance.source,
+        income_date=instance.income_date,
         recurring_income_id=instance.recurring_income_id,
         label=instance.label,
         amount=instance.amount,
@@ -267,6 +270,24 @@ def list_variable_incomes(
     return ResponseModel(data=[_instance_to_response(i) for i in variable])
 
 
+@router.get("/income/similar", response_model=ResponseModel[list[IncomeInstanceResponse]])
+def find_similar_incomes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    income_date: IncomeDate = Query(..., alias="date"),
+    amount: float = Query(..., gt=0),
+    label: str = Query(..., min_length=1),
+    currency: str = Query("ARS"),
+    current_member=Depends(get_current_member),
+    group_service: GroupService = Depends(get_group_service),
+    ledger_service=Depends(get_personal_ledger_service),
+) -> ResponseModel[list[IncomeInstanceResponse]]:
+    """Income entries that may be duplicates of the one-off about to be created."""
+    personal_group = group_service.get_or_create_personal_group(current_member.id)
+    similar = ledger_service.find_similar_incomes(
+        personal_group.id, current_member.id, income_date, amount, label, currency
+    )
+    return ResponseModel(data=[_instance_to_response(i) for i in similar])
+
+
 @router.post("/income/variable", status_code=201, response_model=ResponseModel[IncomeInstanceResponse])
 def create_variable_income(
     data: VariableIncomeCreate,
@@ -275,12 +296,14 @@ def create_variable_income(
     income_repo=Depends(get_income_repository),
 ) -> ResponseModel[IncomeInstanceResponse]:
     """Create a one-off variable income entry."""
+    year, month, income_date = resolve_income_period(data.year, data.month, data.income_date)
     personal_group = group_service.get_or_create_personal_group(current_member.id)
     instance = income_repo.create_variable_instance(
         personal_group_id=personal_group.id,
         owner_member_id=current_member.id,
-        year=data.year,
-        month=data.month,
+        year=year,
+        month=month,
+        income_date=income_date,
         label=data.label,
         amount=data.amount,
         currency=data.currency,
@@ -301,7 +324,11 @@ def update_variable_income(
     instance = income_repo.get_instance(instance_id)
     if not instance or instance.personal_group_id != personal_group.id:
         raise HTTPException(status_code=404, detail="Income entry not found")
-    updated = income_repo.update_instance(instance_id, label=data.label, amount=data.amount, currency=data.currency)
+    if data.income_date is not None and instance.source != "variable":
+        raise HTTPException(status_code=400, detail="A recurring income has no date")
+    updated = income_repo.update_instance(
+        instance_id, label=data.label, amount=data.amount, currency=data.currency, income_date=data.income_date
+    )
     return ResponseModel(data=_instance_to_response(updated))
 
 
