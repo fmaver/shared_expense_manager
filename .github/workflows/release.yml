@@ -1,6 +1,13 @@
 name: Release
 
+# Publica en producción el commit de main. Dos formas de dispararlo:
+#   - mergear a main un PR que cambie el archivo RELEASE (contiene solo la versión, ej. v1.2.3)
+#   - a mano: Actions → Release → Run workflow
 on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'RELEASE'
   workflow_dispatch:
     inputs:
       version:
@@ -11,43 +18,66 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: production
     steps:
-      - name: Validate version format
-        run: |
-          if ! echo "${{ github.event.inputs.version }}" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "Error: version must match vMAJOR.MINOR.PATCH (e.g. v1.2.3)"
-            exit 1
-          fi
-
       - uses: actions/checkout@v3
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate release
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          VERSION="${INPUT_VERSION:-$(cat RELEASE)}"
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: version must match vMAJOR.MINOR.PATCH (e.g. v1.2.3)"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "Error: $VERSION already exists"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor origin/prod_render HEAD; then
+            echo "Error: prod_render has commits that are not in main"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # Antes de publicar: si la migración falla, producción queda como estaba.
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Migrate production database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: bash scripts/ci_migrate.sh origin/prod_render
 
       - name: Configure git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Tag main HEAD
+      # El tag y prod_render se mueven juntos o no se mueve ninguno.
+      - name: Tag and fast-forward prod_render
         run: |
-          git tag ${{ github.event.inputs.version }}
-          git push origin ${{ github.event.inputs.version }}
-
-      - name: Fast-forward prod_render to tag
-        run: |
-          git checkout prod_render
-          git merge --ff-only ${{ github.event.inputs.version }}
-          git push origin prod_render
+          git tag "$VERSION"
+          git push --atomic origin "refs/tags/$VERSION" "HEAD:refs/heads/prod_render"
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create ${{ github.event.inputs.version }} \
-            --title "Release ${{ github.event.inputs.version }}" \
+          gh release create "$VERSION" \
+            --title "Release $VERSION" \
             --generate-notes \
-            --target main
+            --verify-tag
