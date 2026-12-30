@@ -248,7 +248,7 @@ class QuickCaptureService:
 
     # ------------------------------------------------------------------- choose
 
-    def choose(
+    def choose(  # pylint: disable=too-many-arguments, too-many-positional-arguments
         self,
         member: Member,
         draft_id: int,
