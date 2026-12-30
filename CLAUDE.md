@@ -346,6 +346,7 @@ Loaded from `.env` via `python-dotenv` + `pydantic-settings`.
 | `DATABASE_ENV` | `QA` (default, local docker) or `PROD` (Render) |
 | `QA_DATABASE_URL` | local/staging postgres URL |
 | `DATABASE_URL` | prod postgres URL (Render-provided) |
+| `JWT_SECRET_KEY` | Signs the login tokens; at least 32 characters, different per environment. Missing or short → a random key per process, so every restart logs everyone out |
 | `NEON_DATABASE_URL` | Neon serverless postgres — used for Alembic migrations |
 | `WHATSAPP_ENABLED` | Kill switch, **default false** (unset = off). Off: notifications push → mail, chatbot sends a one-time "no disponible" notice then stays silent, invites skip WhatsApp (SMS pending), WHATSAPP can't be chosen as preference |
 | `WHATSAPP_TOKEN` | Meta Cloud API bearer token |
@@ -383,7 +384,6 @@ Companion app: `/Users/franciscomaver/Documents/shared_expenses/shared_expense_f
 
 ## Known issues / tech-debt
 
-- **Hardcoded JWT secret** — `SECRET_KEY = "your-secret-key"` in `service_layer/auth_service.py`. Must be moved to an env var before treating security seriously.
 - **N-member support** — hardcoded Fran/Guadi identity has been removed (M4 refactor). The backend now supports arbitrary member sets. WhatsApp flows (lending, percentage split, payer selection) adapt based on `member_service.list_members()`. Settlement generates one balancing expense per debtor→creditor pair.
 - **`print()` for logging** — many `print()` calls exist in `repositories.py`, `expense_manager.py`, etc. Should be replaced with `logging`.
 - **Credit installments commit per month** — creating a credit expense commits month by month, so if a later month is already settled the earlier installments stay created (normal `POST /expenses` and draft confirm alike; a confirmed draft can end without `expense_id`). Fix belongs in the creation path: pre-check every installment month before writing.

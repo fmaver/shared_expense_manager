@@ -70,7 +70,8 @@ Orden: **merge del backend → staging del backend verificado → merge del fron
 3. Confirmá qué commit está corriendo antes de probar; Render puede tardar varios minutos:
    - backend: `curl -s $JIRENS_STAGING_API_URL/liveness` devuelve el commit;
    - frontend: `curl -s $JIRENS_STAGING_WEB_URL/ | grep app-commit`.
-4. Probá el cambio en staging con un usuario de prueba, y que login, lista de gastos y saldos sigan
+4. Probá el cambio en staging con el usuario de prueba (`$JIRENS_STAGING_TEST_EMAIL` y
+   `$JIRENS_STAGING_TEST_PASSWORD`, del entorno «Jirens»; ya tiene un «Grupo de prueba»), y que login, lista de gastos y saldos sigan
    andando. No uses datos ni cuentas de personas reales.
 5. Si falla, arreglalo con otro PR y repetí desde el paso 3 de este documento.
 
