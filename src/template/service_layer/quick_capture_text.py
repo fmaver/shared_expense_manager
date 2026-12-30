@@ -53,6 +53,23 @@ def option_label(candidate: GroupCandidate, amount: float, currency: str) -> str
     return f"{candidate.name} · {_money(share, currency)} c/u"
 
 
+def option_labels(options: list[GroupCandidate], amount: float, currency: str) -> dict[str, GroupCandidate]:
+    """Each option under its menu label, in the given order.
+
+    The shortcut answers with the label it was shown, so two groups that read the same (same
+    name, same size) get a "(2)": otherwise the expense could land in the other one.
+    """
+    names: dict[int, str] = {}
+    for option in sorted(options, key=lambda c: c.group_id):
+        label = base = option_label(option, amount, currency)
+        repeat = 2
+        while label in names.values():
+            label = f"{base} ({repeat})"
+            repeat += 1
+        names[option.group_id] = label
+    return {names[option.group_id]: option for option in options}
+
+
 def payment_text(payment_type: str, installments: int) -> str:
     """Lowercase, as the shortcut shows it: "débito", "crédito", "crédito · 3 cuotas"."""
     if payment_type in ("credit", "credito", "crédito"):

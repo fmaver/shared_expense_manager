@@ -58,6 +58,7 @@ from template.service_layer.quick_capture_text import (
     GroupCandidate,
     money_text,
     option_label,
+    option_labels,
     pending_push_body,
     pick_options,
     similar_warning,
@@ -75,6 +76,11 @@ UNREADABLE_SUMMARY = "Captura sin leer"
 UNREADABLE_MESSAGE = "No pude leerla, quedó en borradores"
 KEEP_LABEL = "Editar en la app"
 DISCARD_LABEL = "Cancelar"
+# The shortcut looks for "Cambiar la descripción" inside the tapped option: don't reword it.
+EDIT_LABEL = "✏️ Cambiar la descripción"
+KEPT_MESSAGE = "Guardado en borradores"
+DISCARDED_MESSAGE = "Descartado"
+OPTION_GONE = "Esa opción ya no está disponible. Quedó en borradores"
 ALREADY_RESOLVED = "Ese borrador ya se resolvió"
 GROUP_UNAVAILABLE = "Ese grupo no está disponible"
 NOT_FOUND = "Borrador no encontrado"
@@ -121,24 +127,31 @@ class QuickCaptureService:
         amount = float(draft.amount or 0)
         currency = draft.currency or "ARS"
         actions = [
-            QuickCaptureAction(label=option_label(c, amount, currency), action="confirm", group_id=c.group_id)
-            for c in options
+            QuickCaptureAction(label=label, action="confirm", group_id=c.group_id)
+            for label, c in option_labels(options, amount, currency).items()
         ]
+        group_labels = [a.label for a in actions]
         actions.append(QuickCaptureAction(label=KEEP_LABEL, action="keep"))
         actions.append(QuickCaptureAction(label=DISCARD_LABEL, action="discard"))
+        summary = summary_text(
+            category=draft.category or "otros",
+            description=draft.description or "",
+            amount=amount,
+            currency=currency,
+            payment_type=draft.payment_type or "debit",
+            installments=draft.installments or 1,
+        )
+        warning = self._similar_warning(draft, options)
         return QuickCaptureResult(
             draft_id=draft.id,
             status="read",
-            summary=summary_text(
-                category=draft.category or "otros",
-                description=draft.description or "",
-                amount=amount,
-                currency=currency,
-                payment_type=draft.payment_type or "debit",
-                installments=draft.installments or 1,
-            ),
-            warning=self._similar_warning(draft, options),
+            summary=summary,
+            warning=warning,
             actions=actions,
+            description=draft.description or "",
+            prompt=f"{summary}\n{warning}" if warning else summary,
+            options=[*group_labels, EDIT_LABEL, KEEP_LABEL, DISCARD_LABEL],
+            options_after_edit=[*group_labels, KEEP_LABEL, DISCARD_LABEL],
             message=None,
         )
 
@@ -232,6 +245,66 @@ class QuickCaptureService:
                 match = matches[0]
                 return similar_warning(match.description, match.amount, match.currency or "ARS")
         return None
+
+    # ------------------------------------------------------------------- choose
+
+    def choose(
+        self,
+        member: Member,
+        draft_id: int,
+        option: str,
+        description: Optional[str],
+        background_tasks: BackgroundTasks,
+    ) -> str:
+        """Run the menu option the person tapped and answer the closing text.
+
+        The new description is saved first, so it survives whatever comes next: "Editar en la
+        app", or a group whose month turns out to be settled.
+        """
+        option = option.strip()
+        try:
+            if option == DISCARD_LABEL:
+                self.discard(member, draft_id)
+                return DISCARDED_MESSAGE
+            draft = self._describe(member, draft_id, description)
+            if option == KEEP_LABEL:
+                self.keep(member, draft_id)
+                return KEPT_MESSAGE
+            group_id = self._group_for_label(member, draft, option)
+            if group_id is None:
+                return OPTION_GONE
+            expense = self.confirm(member, draft_id, group_id, background_tasks)
+            return self.confirmed_message(expense, group_id)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+                raise
+            return str(exc.detail)
+
+    def _describe(self, member: Member, draft_id: int, description: Optional[str]) -> ExpenseDraftModel:
+        """Save the description the person typed; a blank one keeps what was read."""
+        draft = self._drafts.get_owned_for_update(draft_id, member.id)
+        if draft is None:
+            self._db.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
+        if draft.status != PENDING:
+            self._db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ALREADY_RESOLVED)
+        text = " ".join((description or "").split())[:255]
+        if text:
+            draft.description = text
+        self._drafts.commit()
+        return draft
+
+    def _group_for_label(self, member: Member, draft: ExpenseDraftModel, label: str) -> Optional[int]:
+        """The group behind a menu label, or None when it can't be told for sure."""
+        amount, currency = float(draft.amount or 0), draft.currency or "ARS"
+        candidates = self._candidates(member, draft.category or "otros")
+        offered = option_labels(pick_options(candidates, draft.payment_type or "debit"), amount, currency)
+        if label in offered:
+            return offered[label].group_id
+        # The ranking may have moved since the menu was shown (another capture confirmed).
+        matches = [c for c in candidates if option_label(c, amount, currency) == label]
+        return matches[0].group_id if len(matches) == 1 else None
 
     # ------------------------------------------------------------------ confirm
 
