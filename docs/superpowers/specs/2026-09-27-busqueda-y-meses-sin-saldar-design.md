@@ -41,6 +41,7 @@ pasado sin saldar.
   personal. Para ordenar cuentan como el comienzo de su mes, pero eso nunca se muestra.
 - **Quedan afuera** los ingresos, las transferencias (`prestamo`) y los pagos del saldado
   (`balance`).
+  *(Actualización 2026-12-29: los ingresos entran desde `2026-12-29-busqueda-de-ingresos-design.md`.)*
 - Cuotas: **una fila por cuota**, cada una con su número (`2/6`), su período y su estado. Así se ve
   en qué período entró cada una y si ese período se saldó.
 

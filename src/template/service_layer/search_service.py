@@ -1,11 +1,12 @@
-"""Expense search for one member: every group they are in, or one of them."""
+"""Search for one member — expenses, personal fixed expenses and incomes — across every group
+they are in, or one of them."""
 
 import logging
 from datetime import date
 from typing import Optional
 
 from template.adapters.repositories import GroupRepository, SearchRepository
-from template.domain.models.group import GroupType
+from template.domain.models.group import Group, GroupType
 from template.domain.models.member import Member
 from template.domain.models.split import EqualSplit, ExactAmountsSplit, PercentageSplit
 from template.domain.schemas.search import ExpenseSearchResponse, ExpenseSearchResult
@@ -35,9 +36,11 @@ class SearchService:
         purchase_limit = MAX_RESULTS + 1
 
         expense_results = self._search_expenses(member, group_ids, query, purchase_limit)
-        fixed_results = self._search_fixed(member, group_ids, query, purchase_limit)
+        personal = self._personal_in_scope(member, group_ids)
+        fixed_results = self._search_fixed(member, personal, query, purchase_limit)
+        income_results = self._search_incomes(member, personal, query, purchase_limit)
 
-        purchases = self._group_into_purchases(expense_results, fixed_results)
+        purchases = self._group_into_purchases(expense_results, fixed_results, income_results)
         purchases.sort(key=self._purchase_sort_key, reverse=True)
         has_more = len(purchases) > MAX_RESULTS
 
@@ -69,23 +72,42 @@ class SearchService:
             results.append(self._from_expense(expense, share, group, payer, member, members_by_group[group.id]))
         return results
 
-    def _search_fixed(
-        self, member: Member, group_ids: list[int], query, purchase_limit: int
-    ) -> list[ExpenseSearchResult]:
-        """Personal fixed-expense months, only when `member`'s own personal group is in scope."""
+    def _personal_in_scope(self, member: Member, group_ids: list[int]) -> Optional[Group]:
+        """`member`'s own personal group when the search covers it, else None. Fixed expenses and
+        incomes live only there, so this is what keeps another member's from ever showing up."""
         personal = self._groups.get_personal_for_owner(member.id)
         if personal is None or personal.id not in group_ids:
+            return None
+        return personal
+
+    def _search_fixed(
+        self, member: Member, personal: Optional[Group], query, purchase_limit: int
+    ) -> list[ExpenseSearchResult]:
+        """Personal fixed-expense months, only when `member`'s own personal group is in scope."""
+        if personal is None:
             return []
         fixed = self._search.search_personal_fixed(personal.id, member.name, query, purchase_limit)
         return [self._from_fixed(row, personal.id, personal.name, member) for row in fixed]
 
+    def _search_incomes(
+        self, member: Member, personal: Optional[Group], query, purchase_limit: int
+    ) -> list[ExpenseSearchResult]:
+        """Income months, only when `member`'s own personal group is in scope."""
+        if personal is None:
+            return []
+        incomes = self._search.search_incomes(personal.id, member.name, query, purchase_limit)
+        return [self._from_income(row, personal.id, personal.name, member) for row in incomes]
+
     @staticmethod
     def _group_into_purchases(
-        expense_results: list[ExpenseSearchResult], fixed_results: list[ExpenseSearchResult]
+        expense_results: list[ExpenseSearchResult],
+        fixed_results: list[ExpenseSearchResult],
+        income_results: list[ExpenseSearchResult],
     ) -> list[list[ExpenseSearchResult]]:
         """Group rows into purchases, mirroring the repository's cap keys: expense installments
         share `parentExpenseId`, and every month of one recurring template (group recurring
-        expense or personal fixed expense) is a single purchase."""
+        expense, personal fixed expense or recurring income) is a single purchase. Each kind keys
+        its own namespace: the templates live in different tables, so their ids can repeat."""
         by_key: dict[tuple, list[ExpenseSearchResult]] = {}
         for result in expense_results:
             if result.recurring_template_id is not None:
@@ -95,6 +117,12 @@ class SearchService:
             by_key.setdefault(key, []).append(result)
         for result in fixed_results:
             by_key.setdefault(("recurring_personal", result.recurring_template_id), []).append(result)
+        for result in income_results:
+            if result.recurring_template_id is not None:
+                key = ("recurring_income", result.recurring_template_id)
+            else:
+                key = ("income", result.id)
+            by_key.setdefault(key, []).append(result)
         return list(by_key.values())
 
     @classmethod
@@ -183,4 +211,29 @@ class SearchService:
             period_month=row.month,
             period_settled=None,
             recurring_template_id=row.recurring_expense_id,
+        )
+
+    @staticmethod
+    def _from_income(row, group_id: int, group_name: str, owner: Member) -> ExpenseSearchResult:
+        return ExpenseSearchResult(
+            kind="income",
+            id=row.id,
+            parent_expense_id=None,
+            description=row.label,
+            amount=row.amount,
+            currency=row.currency or "ARS",
+            your_share=None,
+            date=None,
+            category="",
+            group_id=group_id,
+            group_name=group_name,
+            group_type=GroupType.PERSONAL.value,
+            payer_id=owner.id,
+            payer_name=owner.name,
+            installment_no=1,
+            installments=1,
+            period_year=row.year,
+            period_month=row.month,
+            period_settled=None,
+            recurring_template_id=row.recurring_income_id,
         )

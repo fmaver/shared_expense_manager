@@ -14,9 +14,10 @@ class UnsettledMonth(CamelCaseModel):
 
 
 class ExpenseSearchResult(CamelCaseModel):
-    """One expense row (one installment) or one personal fixed-expense month that matched."""
+    """One expense row (one installment), one personal fixed-expense month, or one income month
+    (`income_instances`: a recurring snapshot or a one-off) that matched."""
 
-    kind: Literal["expense", "recurring_personal"]
+    kind: Literal["expense", "recurring_personal", "income"]
     id: int
     parent_expense_id: Optional[int]
     description: str
@@ -35,8 +36,9 @@ class ExpenseSearchResult(CamelCaseModel):
     period_year: int
     period_month: int
     period_settled: Optional[bool]
-    # Template a recurring row was materialized from (group recurring expense or personal fixed
-    # expense); rows sharing it are one recurring "purchase". None for everything else.
+    # Template a recurring row was materialized from (group recurring expense, personal fixed
+    # expense or recurring income); rows sharing it (and `kind`) are one recurring "purchase".
+    # None for everything else.
     recurring_template_id: Optional[int] = None
 
 
