@@ -1,6 +1,7 @@
 from template.service_layer.quick_capture_text import (
     GroupCandidate,
     option_label,
+    option_labels,
     pending_push_body,
     pick_options,
     similar_warning,
@@ -94,3 +95,9 @@ def test_push_body():
     assert pending_push_body(drafts) == ("Tenés 3 gastos para revisar\nSupermercado $5.000 · Nafta $42.300 · y 1 más")
     assert pending_push_body([("Nafta", None, "x")]) == ("Tenés 1 gasto para revisar\nNafta")
     assert pending_push_body([("", None, "x")]).endswith("Captura sin leer")
+
+
+def test_option_labels_tell_apart_two_groups_that_read_the_same():
+    labels = option_labels([_g(9, "Viaje"), _g(4, "Viaje"), _g(5, "Casa")], 1000, "ARS")
+
+    assert labels == {4: "Viaje · $500 c/u", 5: "Casa · $500 c/u", 9: "Viaje · $500 c/u (2)"}

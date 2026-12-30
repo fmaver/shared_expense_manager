@@ -3,7 +3,7 @@
 Nothing is created without an explicit choice. A capture only stores a draft (with its image)
 and answers with a summary and a menu; the expense exists once the person taps a group. An
 image that cannot be read is kept as a pending draft too, so nothing taken from the phone is
-lost.
+lost; only a picture the reader says has no expense at all (an accidental tap) is discarded.
 
 **Confirm creates exactly one expense, even when called twice at once** (double tap, network
 retry). The draft row is locked with ``SELECT ... FOR UPDATE`` and its status is checked inside
@@ -52,12 +52,13 @@ from template.service_layer.expense_draft_service import (
 )
 from template.service_layer.expense_service import ExpenseService
 from template.service_layer.group_service import GroupService
+from template.service_layer.image_expense_parser import NoExpenseInImage
 from template.service_layer.member_service import MemberService
 from template.service_layer.push_service import PushService
 from template.service_layer.quick_capture_text import (
     GroupCandidate,
     money_text,
-    option_label,
+    option_labels,
     pending_push_body,
     pick_options,
     similar_warning,
@@ -72,9 +73,16 @@ CONFIRMED = "confirmed"
 DISCARDED = "discarded"
 
 UNREADABLE_SUMMARY = "Captura sin leer"
+NO_EXPENSE_SUMMARY = "Sin gasto"
+NO_EXPENSE_MESSAGE = "No vi ningún gasto en la captura. No se guardó nada"
 UNREADABLE_MESSAGE = "No pude leerla, quedó en borradores"
 KEEP_LABEL = "Editar en la app"
 DISCARD_LABEL = "Cancelar"
+# The shortcut looks for "Cambiar la descripción" inside the tapped option: don't reword it.
+EDIT_LABEL = "✏️ Cambiar la descripción"
+KEPT_MESSAGE = "Guardado en borradores"
+DISCARDED_MESSAGE = "Descartado"
+OPTION_GONE = "Esa opción ya no está disponible. Quedó en borradores"
 ALREADY_RESOLVED = "Ese borrador ya se resolvió"
 GROUP_UNAVAILABLE = "Ese grupo no está disponible"
 NOT_FOUND = "Borrador no encontrado"
@@ -106,7 +114,16 @@ class QuickCaptureService:
 
     def capture(self, member: Member, image: bytes, mime: str) -> QuickCaptureResult:
         """Store and read a screenshot; answer the summary and the menu. Creates no expense."""
-        draft, options = self._store_and_read(member, image, mime)
+        draft, options = self._store_and_read(member, image, mime, discard_if_no_expense=True)
+        if draft.status == DISCARDED:
+            return QuickCaptureResult(
+                draft_id=draft.id,
+                status="no_expense",
+                summary=NO_EXPENSE_SUMMARY,
+                warning=None,
+                actions=[],
+                message=NO_EXPENSE_MESSAGE,
+            )
         if options is None:
             self.notify_pending(member.id)
             return QuickCaptureResult(
@@ -121,34 +138,44 @@ class QuickCaptureService:
         amount = float(draft.amount or 0)
         currency = draft.currency or "ARS"
         actions = [
-            QuickCaptureAction(label=option_label(c, amount, currency), action="confirm", group_id=c.group_id)
-            for c in options
+            QuickCaptureAction(label=label, action="confirm", group_id=c.group_id) for label, c in options.items()
         ]
+        group_labels = [a.label for a in actions]
         actions.append(QuickCaptureAction(label=KEEP_LABEL, action="keep"))
         actions.append(QuickCaptureAction(label=DISCARD_LABEL, action="discard"))
+        summary = summary_text(
+            category=draft.category or "otros",
+            description=draft.description or "",
+            amount=amount,
+            currency=currency,
+            payment_type=draft.payment_type or "debit",
+            installments=draft.installments or 1,
+        )
+        warning = self._similar_warning(draft, list(options.values()))
         return QuickCaptureResult(
             draft_id=draft.id,
             status="read",
-            summary=summary_text(
-                category=draft.category or "otros",
-                description=draft.description or "",
-                amount=amount,
-                currency=currency,
-                payment_type=draft.payment_type or "debit",
-                installments=draft.installments or 1,
-            ),
-            warning=self._similar_warning(draft, options),
+            summary=summary,
+            warning=warning,
             actions=actions,
+            description=draft.description or "",
+            prompt=f"{summary}\n{warning}" if warning else summary,
+            options=[*group_labels, EDIT_LABEL, KEEP_LABEL, DISCARD_LABEL],
+            options_after_edit=[*group_labels, KEEP_LABEL, DISCARD_LABEL],
             message=None,
         )
 
     def _store_and_read(
-        self, member: Member, image: bytes, mime: str
-    ) -> tuple[ExpenseDraftModel, Optional[list[GroupCandidate]]]:
+        self, member: Member, image: bytes, mime: str, discard_if_no_expense: bool = False
+    ) -> tuple[ExpenseDraftModel, Optional[dict[str, GroupCandidate]]]:
         """Validate, save the draft with its image, read it and fill it in.
 
-        Returns the draft and its ranked group options, or None for options when the image
+        Returns the draft and its ranked group options by menu label, or None for options when the image
         could not be read (no amount). Shared by the shortcut and the app's "Dejar para después".
+
+        `discard_if_no_expense` is for the shortcut, which a double tap can fire by accident: when
+        the reader answers that the picture has no expense, the draft is discarded. If the reader
+        failed, or there is an expense it can't make out, the draft always stays.
         """
         mime = normalise_mime(mime)
         try:
@@ -162,6 +189,11 @@ class QuickCaptureService:
 
         try:
             read = build_expense_draft(image, mime)
+        except NoExpenseInImage:
+            read = None
+            if discard_if_no_expense:
+                self.discard(member, draft.id)
+                return draft, None
         except ValueError as exc:
             logger.info("Quick capture draft %s unreadable: %s", draft.id, exc)
             read = None
@@ -187,10 +219,12 @@ class QuickCaptureService:
             self._drafts.commit()
             return draft, None
 
-        options = pick_options(self._candidates(member, category), payment_type)
+        candidates = self._candidates(member, category)
+        options = pick_options(candidates, payment_type)
+        labels = option_labels(candidates, float(read.amount), draft.currency)
         draft.suggested_group_id = options[0].group_id if options else None
         self._drafts.commit()
-        return draft, options
+        return draft, {labels[option.group_id]: option for option in options}
 
     def _candidates(self, member: Member, category: str) -> list[GroupCandidate]:
         """The member's non-archived groups (personal included), with recent-use counts."""
@@ -232,6 +266,62 @@ class QuickCaptureService:
                 match = matches[0]
                 return similar_warning(match.description, match.amount, match.currency or "ARS")
         return None
+
+    # ------------------------------------------------------------------- choose
+
+    def choose(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+        self,
+        member: Member,
+        draft_id: int,
+        option: str,
+        description: Optional[str],
+        background_tasks: BackgroundTasks,
+    ) -> str:
+        """Run the menu option the person tapped and answer the closing text.
+
+        The new description is saved first, so it survives whatever comes next: "Editar en la
+        app", or a group whose month turns out to be settled.
+        """
+        option = option.strip()
+        try:
+            if option == DISCARD_LABEL:
+                self.discard(member, draft_id)
+                return DISCARDED_MESSAGE
+            draft = self._describe(member, draft_id, description)
+            if option == KEEP_LABEL:
+                self.keep(member, draft_id)
+                return KEPT_MESSAGE
+            group_id = self._group_for_label(member, draft, option)
+            if group_id is None:
+                return OPTION_GONE
+            expense = self.confirm(member, draft_id, group_id, background_tasks)
+            return self.confirmed_message(expense, group_id)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+                raise
+            return str(exc.detail)
+
+    def _describe(self, member: Member, draft_id: int, description: Optional[str]) -> ExpenseDraftModel:
+        """Save the description the person typed; a blank one keeps what was read."""
+        draft = self._drafts.get_owned_for_update(draft_id, member.id)
+        if draft is None:
+            self._db.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
+        if draft.status != PENDING:
+            self._db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ALREADY_RESOLVED)
+        text = " ".join((description or "").split())[:255]
+        if text:
+            draft.description = text
+        self._drafts.commit()
+        return draft
+
+    def _group_for_label(self, member: Member, draft: ExpenseDraftModel, label: str) -> Optional[int]:
+        """The group behind a menu label, or None when no group reads like that any more."""
+        labels = option_labels(
+            self._candidates(member, draft.category or "otros"), float(draft.amount or 0), draft.currency or "ARS"
+        )
+        return next((group_id for group_id, text in labels.items() if text == label), None)
 
     # ------------------------------------------------------------------ confirm
 

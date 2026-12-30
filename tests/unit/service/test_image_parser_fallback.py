@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from template.service_layer.image_expense_parser import (
+    NoExpenseInImage,
     ParsedImageExpense,
     parse_image_expense,
 )
@@ -141,3 +142,27 @@ def test_an_unsupported_media_type_does_not_reach_claude():
 
     with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
         assert _parse_with_claude(b"img", "image/heic", CATEGORIES, date(2026, 9, 5)) is None
+
+
+@pytest.mark.parametrize(
+    "reply, outcome",
+    [
+        ('{"shows_expense": false, "amount": null}', "no expense"),
+        # A receipt whose amount can't be made out, or an older reply without the field: keep it.
+        ('{"shows_expense": true, "amount": null}', None),
+        ('{"amount": null}', None),
+        ("not json", None),
+        ("", None),
+    ],
+)
+def test_only_an_explicit_answer_means_there_is_no_expense(reply, outcome):
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test"}),
+        patch("template.service_layer.image_expense_parser.genai.Client") as client,
+    ):
+        client.return_value.models.generate_content.return_value.text = reply
+        try:
+            result = parse_image_expense(b"img", "image/jpeg", ["otros"])
+        except NoExpenseInImage:
+            result = "no expense"
+    assert result == outcome

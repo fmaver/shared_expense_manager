@@ -6,11 +6,16 @@ from template.dependencies import get_quick_capture_service
 from template.domain.models.member import Member
 from template.domain.schema_model import ResponseModel
 from template.domain.schemas.quick_capture import (
+    QuickCaptureChoice,
     QuickCaptureConfirm,
     QuickCaptureMessage,
     QuickCaptureResult,
 )
-from template.service_layer.quick_capture_service import QuickCaptureService
+from template.service_layer.quick_capture_service import (
+    DISCARDED_MESSAGE,
+    KEPT_MESSAGE,
+    QuickCaptureService,
+)
 from template.service_layer.shortcut_token_service import get_shortcut_member
 
 router = APIRouter(prefix="/quick-capture", tags=["QuickCapture"])
@@ -39,6 +44,23 @@ def confirm(
     return ResponseModel(data=QuickCaptureMessage(message=service.confirmed_message(expense, body.group_id)))
 
 
+@router.post("/{draft_id}/choose", response_model=ResponseModel[QuickCaptureMessage])
+def choose(
+    draft_id: int,
+    body: QuickCaptureChoice,
+    background_tasks: BackgroundTasks,
+    member: Member = Depends(get_shortcut_member),
+    service: QuickCaptureService = Depends(get_quick_capture_service),
+) -> ResponseModel[QuickCaptureMessage]:
+    """Do what the tapped menu option says, with the description as the person left it.
+
+    A refusal (settled month, draft already resolved) also answers 200 with its text: the
+    shortcut can only show `message`.
+    """
+    message = service.choose(member, draft_id, body.option, body.description, background_tasks)
+    return ResponseModel(data=QuickCaptureMessage(message=message))
+
+
 @router.post("/{draft_id}/keep", response_model=ResponseModel[QuickCaptureMessage])
 def keep(
     draft_id: int,
@@ -47,7 +69,7 @@ def keep(
 ) -> ResponseModel[QuickCaptureMessage]:
     """Leave the draft for review in the app (and push the pending list)."""
     service.keep(member, draft_id)
-    return ResponseModel(data=QuickCaptureMessage(message="Guardado en borradores"))
+    return ResponseModel(data=QuickCaptureMessage(message=KEPT_MESSAGE))
 
 
 @router.delete("/{draft_id}", response_model=ResponseModel[QuickCaptureMessage])
@@ -58,4 +80,4 @@ def discard(
 ) -> ResponseModel[QuickCaptureMessage]:
     """Discard the draft and its image."""
     service.discard(member, draft_id)
-    return ResponseModel(data=QuickCaptureMessage(message="Descartado"))
+    return ResponseModel(data=QuickCaptureMessage(message=DISCARDED_MESSAGE))

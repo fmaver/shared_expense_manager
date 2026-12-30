@@ -43,18 +43,33 @@ class QuickCaptureAction(CamelCaseModel):
 
 
 class QuickCaptureResult(CamelCaseModel):
-    """What the shortcut shows after a capture. Texts are built here so the shortcut stays dumb."""
+    """What the shortcut shows after a capture. Texts are built here so the shortcut stays dumb.
+
+    `actions` serves the first version of the shortcut, which loops over them. The second one
+    shows `options` as they come and sends the tapped text back to `/choose`.
+    """
 
     draft_id: int
-    status: Literal["read", "unreadable"]
+    status: Literal["read", "unreadable", "no_expense"]
     summary: str
     warning: Optional[str] = None
     actions: list[QuickCaptureAction]
+    description: str = ""
+    prompt: str = ""
+    options: list[str] = []
+    options_after_edit: list[str] = []
     message: Optional[str] = None
 
 
 class QuickCaptureConfirm(CamelCaseModel):
     group_id: int
+
+
+class QuickCaptureChoice(CamelCaseModel):
+    """The text tapped in the menu, and the description if the person rewrote it."""
+
+    option: str
+    description: Optional[str] = None
 
 
 class QuickCaptureMessage(CamelCaseModel):

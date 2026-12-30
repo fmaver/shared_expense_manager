@@ -38,6 +38,14 @@ class ParsedImageExpense:  # pylint: disable=too-many-instance-attributes
     currency: str = field(default="ARS")  # "ARS" or "USD"
 
 
+class NoExpenseInImage(ValueError):
+    """The model did read the image, and it shows no payment or purchase at all.
+
+    Different from None (outage, a reply that can't be parsed, a receipt whose amount is not
+    legible): there, the image may still be worth keeping.
+    """
+
+
 def _build_prompt(categories: List[str], today: date) -> str:
     category_list = ", ".join(categories)
     return f"""You are parsing an expense from a WhatsApp image. The image may be:
@@ -49,6 +57,9 @@ def _build_prompt(categories: List[str], today: date) -> str:
 Today is {today.isoformat()}. Currency is Argentine Pesos (ARS).
 
 Extract these fields:
+- shows_expense: false ONLY when the image clearly has nothing to do with a payment, purchase, bill or
+  receipt (e.g. a home screen, a chat, a photo, a map). true for any receipt or payment, even a blurry,
+  cropped or incomplete one, and whenever you are in doubt. When false, amount is null.
 - amount: the total amount paid (float). Look for "Total", "TOTAL", "Monto", "Importe". Required.
   In "3x $ 51.000,50" or "3 cuotas de $ 51.000,50" the figure is ONE installment, not the total.
 - amount_text: that same total copied EXACTLY as printed, character by character, keeping every
@@ -80,6 +91,7 @@ Extract these fields:
 
 Respond ONLY with a JSON object, no markdown fences, no explanation:
 {{
+  "shows_expense": <true or false>,
   "amount": <number or null>,
   "amount_text": "<string or null>",
   "installment_amount_text": "<string or null>",
@@ -119,14 +131,16 @@ def parse_image_expense(
     outcome is taken at face value: a missing key, an unreadable image or "no amount here"
     are answers, and paying a second model to reach the same one would be waste.
 
-    Returns None when neither model could read an expense. Never raises: callers show a
-    friendly message.
+    Returns None when neither model could read an expense. The only exception it raises is
+    `NoExpenseInImage`, when a model answered that there is no expense to read.
     """
     if today is None:
         today = date.today()
 
     try:
         return _parse_with_gemini(image_bytes, mime_type, categories, today)
+    except NoExpenseInImage:
+        raise
     except Exception as exc:  # pylint: disable=broad-except
         if not _is_capacity_error(exc):
             logger.warning("Image expense parsing failed: %s", exc)
@@ -135,6 +149,8 @@ def parse_image_expense(
 
     try:
         return _parse_with_claude(image_bytes, mime_type, categories, today)
+    except NoExpenseInImage:
+        raise
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("Claude image fallback also failed: %s", exc)
         return None
@@ -236,6 +252,8 @@ def _to_parsed_expense(raw: str, categories: List[str], today: date) -> Optional
     amount, installments = _purchase_total(data)
     if amount is None:
         logger.info("Image parsing: amount not found in image")
+        if data.get("shows_expense") is False:
+            raise NoExpenseInImage("Could not read an expense from that image")
         return None
 
     expense_date = parse_date_text(data.get("date_text"), today) or _model_date(data.get("date"), today)

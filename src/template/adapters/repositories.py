@@ -2382,11 +2382,16 @@ class ExpenseDraftRepository:
         )
 
     def get_owned_for_update(self, draft_id: int, member_id: int) -> Optional[ExpenseDraftModel]:
-        """Same as get_owned but locks the row, so two confirms take turns."""
+        """Same as get_owned but locks the row, so two confirms take turns.
+
+        `populate_existing`: a draft already loaded in this session would keep the status it had
+        before waiting for the lock, and the second confirm would create the expense again.
+        """
         return (
             self.session.query(ExpenseDraftModel)
             .filter(ExpenseDraftModel.id == draft_id, ExpenseDraftModel.member_id == member_id)
             .with_for_update()
+            .populate_existing()
             .first()
         )
 
