@@ -265,7 +265,10 @@ def _split_installment_prefix(text: Any) -> tuple[Optional[int], Any]:
     if not isinstance(text, str):
         return None, text
     match = _INSTALLMENT_PREFIX.match(text)
-    return (int(match.group(1)), text[match.end() :]) if match else (None, text)
+    if not match:
+        return None, text
+    end = match.end()
+    return int(match.group(1)), text[end:]
 
 
 def _purchase_total(data: Dict[str, Any]) -> tuple[Optional[float], int]:
