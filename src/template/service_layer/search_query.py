@@ -21,6 +21,11 @@ _DOT_DECIMAL = re.compile(r"^\d+\.\d{1,2}$")
 
 MIN_TEXT_LENGTH = 2
 
+# Movements between members have no category the person picked, so they are also found by what the
+# app calls them.
+_MOVEMENT_WORDS = {"prestamo": ("prestamos", "transferencias"), "balance": ("balances",)}
+_MIN_MOVEMENT_PREFIX = 4
+
 
 def normalize(text: str) -> str:
     """Lowercase and strip the accents that matter in Spanish."""
@@ -35,6 +40,14 @@ def parse_amount(text: str) -> Optional[float]:
     if _DOT_DECIMAL.match(value):
         return float(value)
     return None
+
+
+def movement_categories(term: str) -> list[str]:
+    """The movement kinds a normalized word names. Only the start of the word counts, and with a
+    few letters: "fer" is a person, not every "transferencia"."""
+    if len(term) < _MIN_MOVEMENT_PREFIX:
+        return []
+    return [kind for kind, words in _MOVEMENT_WORDS.items() if any(word.startswith(term) for word in words)]
 
 
 @dataclass(frozen=True)

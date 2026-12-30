@@ -88,9 +88,15 @@ def test_finds_loans_by_description_amount_and_kind(client, auth_headers, primar
         primary_group_id,
         _expense(primary_member_id, "Para el alquiler", amount=7000.0, category="prestamo"),
     )
-    for q in ("alquiler", "7.000", "préstamo", "transferencia", "prestamo tester"):
+    for q in ("alquiler", "7.000", "préstamo", "Préstamos", "transf", "prestamo tester"):
         results = _search(client, auth_headers, q, group_id=primary_group_id)["results"]
         assert [(r["description"], r["category"]) for r in results] == [("Para el alquiler", "prestamo")], q
+
+
+def test_part_of_a_kind_word_does_not_bring_every_loan(client, auth_headers, primary_member_id, primary_group_id):
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Alquiler", category="prestamo"))
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Regalo Fer"))
+    assert [r["description"] for r in _search(client, auth_headers, "fer")["results"]] == ["Regalo Fer"]
 
 
 def test_finds_the_payments_that_settle_a_month(client, auth_headers, primary_member_id, primary_group_id):

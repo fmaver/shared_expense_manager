@@ -72,7 +72,12 @@ from template.domain.similarity import (
     amount_gap,
     is_close_amount,
 )
-from template.service_layer.search_query import ACCENTS_FROM, ACCENTS_TO, ParsedQuery
+from template.service_layer.search_query import (
+    ACCENTS_FROM,
+    ACCENTS_TO,
+    ParsedQuery,
+    movement_categories,
+)
 from template.service_layer.search_query import normalize as normalize_python
 
 logger = logging.getLogger(__name__)
@@ -2202,10 +2207,6 @@ class DueDateReminderRepository:
 class SearchRepository:
     """Expense search across a set of groups. Matching mirrors `search_query.parse_query`."""
 
-    # Movements between members have no category the person picked, so they are also found by what
-    # the app calls them. Mirrored in `src/utils/search.ts` in the front.
-    MOVEMENT_WORDS = {"prestamo": "prestamo transferencia", "balance": "balance"}
-
     def __init__(self, session: Session):
         self.session = session
 
@@ -2232,8 +2233,16 @@ class SearchRepository:
         `purchase_limit` purchases with the most recent occurrence, then bring back every row for
         those keys — which can be more than `purchase_limit` rows.
         """
-        movement_words = case(self.MOVEMENT_WORDS, value=ExpenseModel.category, else_="")
-        match = self._text_match(query, ExpenseModel.description, MemberModel.name, movement_words)
+        match = and_(
+            *[
+                or_(
+                    self._norm(ExpenseModel.description).like(self._like(term), escape="\\"),
+                    self._norm(MemberModel.name).like(self._like(term), escape="\\"),
+                    ExpenseModel.category.in_(movement_categories(term)),
+                )
+                for term in query.terms
+            ]
+        )
         if query.amount is not None:
             installments = func.coalesce(ExpenseModel.installments, 1)  # pylint: disable=assignment-from-no-return
             match = or_(
