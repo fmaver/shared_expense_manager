@@ -7,8 +7,14 @@ Lo comparten `/feature` y `/hotfix`; cada skill dice qué se puede hacer sin pre
 | Repo | `fmaver/shared_expense_manager` | `fmaver/shared_expense_front` |
 | Staging | `main` (Render lo publica solo al mergear) | ídem |
 | Producción | `prod_render`, solo la mueve el workflow `Release` | ídem |
-| URL de staging | PENDIENTE: pedirla y anotarla acá | PENDIENTE: pedirla y anotarla acá |
-| URL de producción (a confirmar) | https://shared-expense-manager.onrender.com | https://shared-expense-front.onrender.com |
+| URL de staging | `$JIRENS_STAGING_API_URL` | `$JIRENS_STAGING_WEB_URL` |
+| URL de producción | `$JIRENS_PROD_API_URL` | `$JIRENS_PROD_WEB_URL` |
+
+Las variables vienen del entorno «Jirens» de Claude Code en la nube. Si no están definidas, la sesión
+usa otro entorno: pedile al usuario que la abra con ese.
+
+**Los dos repos son públicos.** Nunca escribas en archivos, commits, PRs ni logs una clave, una URL de
+base de datos o datos de personas, aunque el usuario los haya pasado por el chat.
 
 Hablale al usuario en español y sin jerga. Nunca pidas claves ni URLs de base de datos por el chat.
 Un paso que no se pudo hacer se informa como no hecho; no se da por bueno.
@@ -62,8 +68,8 @@ Orden: **merge del backend → staging del backend verificado → merge del fron
 1. No migres a mano: al mergear, el job `migrate-staging` de `Build` migra la base. Ver «Migraciones».
 2. Mergeá con el CI en verde.
 3. Confirmá qué commit está corriendo antes de probar; Render puede tardar varios minutos:
-   - backend: `curl -s <url>/liveness` devuelve el commit;
-   - frontend: `curl -s <url>/ | grep app-commit`.
+   - backend: `curl -s $JIRENS_STAGING_API_URL/liveness` devuelve el commit;
+   - frontend: `curl -s $JIRENS_STAGING_WEB_URL/ | grep app-commit`.
 4. Probá el cambio en staging con un usuario de prueba, y que login, lista de gastos y saldos sigan
    andando. No uses datos ni cuentas de personas reales.
 5. Si falla, arreglalo con otro PR y repetí desde el paso 3 de este documento.
