@@ -2202,7 +2202,9 @@ class DueDateReminderRepository:
 class SearchRepository:
     """Expense search across a set of groups. Matching mirrors `search_query.parse_query`."""
 
-    EXCLUDED_CATEGORIES = ("balance", "prestamo")
+    # Movements between members have no category the person picked, so they are also found by what
+    # the app calls them. Mirrored in `src/utils/search.ts` in the front.
+    MOVEMENT_WORDS = {"prestamo": "prestamo transferencia", "balance": "balance"}
 
     def __init__(self, session: Session):
         self.session = session
@@ -2230,7 +2232,8 @@ class SearchRepository:
         `purchase_limit` purchases with the most recent occurrence, then bring back every row for
         those keys — which can be more than `purchase_limit` rows.
         """
-        match = self._text_match(query, ExpenseModel.description, MemberModel.name)
+        movement_words = case(self.MOVEMENT_WORDS, value=ExpenseModel.category, else_="")
+        match = self._text_match(query, ExpenseModel.description, MemberModel.name, movement_words)
         if query.amount is not None:
             installments = func.coalesce(ExpenseModel.installments, 1)  # pylint: disable=assignment-from-no-return
             match = or_(
@@ -2249,10 +2252,7 @@ class SearchRepository:
             .join(MonthlyShareModel, ExpenseModel.monthly_share_id == MonthlyShareModel.id)
             .join(GroupModel, ExpenseModel.group_id == GroupModel.id)
             .join(MemberModel, ExpenseModel.payer_id == MemberModel.id)
-            .filter(
-                ExpenseModel.group_id.in_(group_ids),
-                ExpenseModel.category.notin_(self.EXCLUDED_CATEGORIES),
-            )
+            .filter(ExpenseModel.group_id.in_(group_ids))
         )
         base = scoped.filter(match)
 

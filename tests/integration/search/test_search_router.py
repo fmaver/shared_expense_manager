@@ -80,9 +80,32 @@ def test_wildcards_are_literal(client, auth_headers, primary_member_id, primary_
     assert _search(client, auth_headers, "__")["results"] == []
 
 
-def test_excludes_internal_categories(client, auth_headers, primary_member_id, primary_group_id):
-    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Pago a Guada", category="prestamo"))
-    assert _search(client, auth_headers, "pago")["results"] == []
+def test_finds_loans_by_description_amount_and_kind(client, auth_headers, primary_member_id, primary_group_id):
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Luz", amount=500.0))
+    _post(
+        client,
+        auth_headers,
+        primary_group_id,
+        _expense(primary_member_id, "Para el alquiler", amount=7000.0, category="prestamo"),
+    )
+    for q in ("alquiler", "7.000", "préstamo", "transferencia", "prestamo tester"):
+        results = _search(client, auth_headers, q, group_id=primary_group_id)["results"]
+        assert [(r["description"], r["category"]) for r in results] == [("Para el alquiler", "prestamo")], q
+
+
+def test_finds_the_payments_that_settle_a_month(client, auth_headers, primary_member_id, primary_group_id):
+    client.post(f"/api/v1/groups/{primary_group_id}/members", json={"name": "Ana"}, headers=auth_headers)
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Luz", amount=3000.0))
+    client.post(f"/api/v1/groups/{primary_group_id}/shares/settle/2026/05", headers=auth_headers)
+
+    results = _search(client, auth_headers, "balance")["results"]
+
+    assert [(r["category"], r["amount"], r["payerName"]) for r in results] == [("balance", 1500.0, "Ana")]
+
+
+def test_an_ordinary_category_is_not_searched(client, auth_headers, primary_member_id, primary_group_id):
+    _post(client, auth_headers, primary_group_id, _expense(primary_member_id, "Luz", category="servicios"))
+    assert _search(client, auth_headers, "servicios")["results"] == []
 
 
 def test_one_row_per_installment_with_period_and_state(client, auth_headers, primary_member_id, primary_group_id):
