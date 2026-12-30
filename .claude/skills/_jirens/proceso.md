@@ -57,10 +57,9 @@ Un paso que no se pudo hacer se informa como no hecho; no se da por bueno.
 
 ## 5. Staging
 
-Orden: **migración de staging → merge del backend → merge del frontend**.
+Orden: **merge del backend → staging del backend verificado → merge del frontend**.
 
-1. La migración va antes del merge: al arrancar, la app crea sola las tablas nuevas (después
-   `create_table` choca) pero no agrega columnas (sin migrar, falla). Ver «Migraciones».
+1. No migres a mano: al mergear, el job `migrate-staging` de `Build` migra la base. Ver «Migraciones».
 2. Mergeá con el CI en verde.
 3. Confirmá qué commit está corriendo antes de probar; Render puede tardar varios minutos:
    - backend: `curl -s <url>/liveness` devuelve el commit;
@@ -77,12 +76,11 @@ Llegá acá solo si la skill lo habilita.
    el release publica **todo** eso. Se publica solo el repo que tenga cambios.
 2. Versión: la siguiente al mayor tag entre los dos repos, la misma para ambos. En el frontend
    tiene que coincidir con `package.json`.
-3. Si hay migración, corré la de producción antes del release.
-4. Workflow `Release`, primero backend y después frontend:
-   `gh api -X POST repos/{owner}/{repo}/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[version]=vX.Y.Z'`
-   **Desde una sesión en la nube GitHub responde 403.** En ese caso pedile al usuario que lo corra y
-   pasale, por repo, el link `https://github.com/{owner}/{repo}/actions/workflows/release.yml` y la
-   versión. No busques otra forma de mover `prod_render`.
+3. PR de release: un PR por repo que solo cambia el archivo `RELEASE` (una línea, `vX.Y.Z`; se crea
+   si no existe). Mergearlo **es** publicar: dispara `Release`, que migra producción, crea el tag y
+   mueve `prod_render`. Primero el backend; el frontend, cuando el backend ya esté verificado.
+4. Si `Release` falla no se publicó nada, salvo que el error esté en el último paso (la nota de
+   GitHub). Leé el error, corregí y abrí otro PR de release. Nunca muevas `prod_render` por otra vía.
 5. Verificá en las URLs de producción que el commit publicado sea el del tag, y que la app responda.
    Solo lectura: no crees ni edites datos en producción.
 6. Recién entonces avisá que está productivo.
@@ -92,8 +90,9 @@ Llegá acá solo si la skill lo habilita.
 
 ## Migraciones en Neon
 
-- Comando, desde el backend: `DATABASE_URL=<url> poetry run alembic upgrade head`; antes,
-  `alembic current` para confirmar de dónde parte.
-- Desde una sesión en la nube no hay acceso a Neon. Pasale al usuario el comando exacto, decile si es
-  staging o producción, y esperá que confirme antes de seguir con el merge o el release.
-- Si `create_all` ya creó la tabla, verificá que el esquema coincida y usá `alembic stamp <revisión>`.
+- Las corre GitHub con `scripts/ci_migrate.sh`: staging al mergear a `main`, producción en el release.
+  Usa el secreto `DATABASE_URL` de cada environment (`staging`, `production`); no hay que pedirlo.
+- Si falta el secreto y hay una migración nueva, el job falla a propósito. Pedile al usuario que lo
+  cargue; nunca que lo pase por el chat.
+- Si falla porque la tabla ya existe (la creó `create_all`), no reintentes: hay que comparar el
+  esquema y usar `alembic stamp <revisión>`. Consultalo con el usuario.

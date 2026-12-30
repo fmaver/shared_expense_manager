@@ -31,17 +31,21 @@ git push -u origin feature/my-thing
 
 When staging looks good and you're ready to promote to prod:
 
-1. Go to **Actions → Release → Run workflow**.
-2. Enter the version (e.g. `v1.2.0`). Follow SemVer:
+1. Open a PR that only changes the `RELEASE` file to the new version (e.g. `v1.2.0`). Follow SemVer:
    - `PATCH` — bug fixes, no new features.
    - `MINOR` — new backwards-compatible features.
    - `MAJOR` — breaking changes.
-3. Click **Run workflow**.
+2. Merge it. **Merging is releasing.**
+
+Alternatively: **Actions → Release → Run workflow** and enter the version.
 
 The workflow will:
-- Tag `main` HEAD as `vX.Y.Z`.
-- Fast-forward `prod_render` to that tag (triggers Render prod deploy).
+- Run `alembic upgrade head` against the production database (stops here if it fails).
+- Tag the commit as `vX.Y.Z` and fast-forward `prod_render` to it (triggers Render prod deploy).
 - Create a GitHub Release with auto-generated notes.
+
+Database URLs live in the `DATABASE_URL` secret of the GitHub environments `staging` and
+`production`. Staging is migrated by the `migrate-staging` job on every push to `main`.
 
 ## Rules
 

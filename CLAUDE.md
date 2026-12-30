@@ -397,7 +397,8 @@ Companion app: `/Users/franciscomaver/Documents/shared_expenses/shared_expense_f
 - Pylint is excluded from `migrations/` via `.pre-commit-config.yaml`.
 - CI pipeline (`.github/workflows/build.yml`): `lint → unit → integration → docker-build`. Integration stage uses a `postgres:15` service container.
 - **Branch model**: `main` = staging (auto-deploys to Render staging on every push after CI passes). `prod_render` = production (fast-forwarded via the release workflow).
-- **Releasing**: run the `release.yml` workflow (`workflow_dispatch`) with a version like `v0.2.0`. It tags `main` HEAD, fast-forwards `prod_render`, and creates a GitHub Release. Before releasing, run `alembic upgrade head` against prod Neon with `DATABASE_URL=<prod neon url>`.
+- **Releasing**: merge a PR that sets the version in the `RELEASE` file (or run `release.yml` by hand). It migrates the prod DB, tags the commit, fast-forwards `prod_render`, and creates a GitHub Release.
+- **Migrations run in CI** via `scripts/ci_migrate.sh`: staging on every push to `main` (`migrate-staging` job), prod inside the release. The URLs are the `DATABASE_URL` secret of the `staging` / `production` GitHub environments; without the secret, a push with new migrations fails.
 - Migrations target **Neon** postgres. When prod already has tables from `create_all`, stamp any new migration that only reconciles schema drift rather than re-running it: `alembic stamp <revision>`.
 
 ---

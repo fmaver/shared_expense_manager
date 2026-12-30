@@ -17,9 +17,9 @@ Leé `../_jirens/proceso.md` (relativo a esta carpeta) y seguí sus pasos en ord
   corta en `docs/superpowers/specs/AAAA-MM-DD-<tema>-design.md` del repo principal del cambio.
 - **Rama y commits**: `feat/<tema>` y `feat: ...`. **Versión**: sube el MINOR.
 - **Autorizado sin volver a preguntar**: pushear la rama, abrir el PR, mergearlo a `main` con el CI en
-  verde, y migrar la base de staging.
-- **PARADA OBLIGATORIA antes de producción.** Con staging probado, no migres la base de producción
-  ni hagas el release. Mostrá:
+  verde (eso migra y publica staging).
+- **PARADA OBLIGATORIA antes de producción.** Con staging probado, no mergees
+  ningún PR de release. Mostrá:
   1. qué cambia para quien usa la app, en pocas líneas;
   2. qué probaste en staging y con qué resultado, y qué no pudiste probar;
   3. qué sale en el release: versión, repos, migraciones, y cualquier otro commit que ya estuviera
