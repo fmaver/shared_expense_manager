@@ -180,6 +180,13 @@ def _read(**fields):
         ({"amount_text": "3x $ 41.063,20"}, 123189.6, 3),
         ({"installment_amount_text": "3 x $ 41.063,20"}, 123189.6, 3),
         ({"amount_text": "6 cuotas de $ 1.000", "installments": 1, "payment_type": "debit"}, 6000.0, 6),
+        ({"installment_amount_text": "en 3 cuotas de $ 41.063,20"}, 123189.6, 3),
+        ({"installment_amount_text": "Visa 3x $ 41.063,20"}, 123189.6, 3),
+        ({"installment_amount_text": "$ 41.063,20 x 3"}, 123189.6, 3),
+        ({"installment_amount_text": "3 cuotas sin interés de $ 50"}, 150.0, 3),
+        ({"amount_text": "$ 50 x 3"}, 150.0, 3),
+        # "in 3 installments" after the figure means the figure is the total.
+        ({"amount_text": "$ 100.000 en 3 cuotas"}, 100000.0, 3),
         # A printed total always wins, even when it is not the exact product (interest, rounding).
         ({"amount_text": "$ 100.000", "installment_amount_text": "3x $ 33.333,33"}, 100000.0, 3),
         # No installments: nothing to multiply.

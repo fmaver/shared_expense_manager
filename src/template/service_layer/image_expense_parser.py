@@ -256,19 +256,26 @@ def _to_parsed_expense(raw: str, categories: List[str], today: date) -> Optional
     )
 
 
-# "3x $ 1.000", "3 x 1.000", "3 cuotas de $ 1.000": the count, then the amount of each installment.
-_INSTALLMENT_PREFIX = re.compile(r"^\s*(\d{1,2})\s*(?:x|×|cuotas?\b[^\d$]*)\s*(?=[^\d]*\d)", re.IGNORECASE)
+# "3x $ 1.000", "Visa 3 x 1.000", "en 3 cuotas de $ 1.000": the count, then each installment.
+_COUNT_BEFORE = re.compile(r"(?<![\d.,])(\d{1,2})\s*(?:x|×|cuotas?\b[^\d$]*)(?=\D*\d)", re.IGNORECASE)
+# "$ 1.000 x 3": the same thing, the other way round.
+_COUNT_AFTER = re.compile(r"\s*(?:x|×)\s*(\d{1,2})(?:\s*cuotas?)?\s*$", re.IGNORECASE)
+# "$ 3.000 en 3 cuotas": here the figure is the total, so the count is only dropped.
+_TOTAL_IN_INSTALLMENTS = re.compile(r"\s*\ben\s+\d{1,2}\s*cuotas?\b\D*$", re.IGNORECASE)
 
 
-def _split_installment_prefix(text: Any) -> tuple[Optional[int], Any]:
+def _split_installment_count(text: Any) -> tuple[Optional[int], Any]:
     """Separate the count from "3x $ 1.000"; without the split its digits would join the amount."""
     if not isinstance(text, str):
         return None, text
-    match = _INSTALLMENT_PREFIX.match(text)
-    if not match:
-        return None, text
-    end = match.end()
-    return int(match.group(1)), text[end:]
+    after = _COUNT_AFTER.search(text)
+    if after and any(ch.isdigit() for ch in text[slice(after.start())]):
+        return int(after.group(1)), _COUNT_AFTER.sub("", text)
+    before = _COUNT_BEFORE.search(text)
+    if before:
+        end = before.end()
+        return int(before.group(1)), text[end:]
+    return None, _TOTAL_IN_INSTALLMENTS.sub("", text)
 
 
 def _purchase_total(data: Dict[str, Any]) -> tuple[Optional[float], int]:
@@ -278,8 +285,8 @@ def _purchase_total(data: Dict[str, Any]) -> tuple[Optional[float], int]:
     into installments itself, so the installment has to be multiplied back. A total that is printed
     on its own wins over the product.
     """
-    total_count, total_text = _split_installment_prefix(data.get("amount_text"))
-    each_count, each_text = _split_installment_prefix(data.get("installment_amount_text"))
+    total_count, total_text = _split_installment_count(data.get("amount_text"))
+    each_count, each_text = _split_installment_count(data.get("installment_amount_text"))
     installments = max(1, total_count or each_count or int(data.get("installments") or 1))
 
     total = parse_amount_text(total_text)
