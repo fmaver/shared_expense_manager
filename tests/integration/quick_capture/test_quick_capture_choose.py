@@ -17,6 +17,7 @@ from template.service_layer.quick_capture_service import QuickCaptureService
 
 PARSER = "template.service_layer.expense_draft_service.parse_image_expense"
 PUSH = "template.service_layer.push_service.PushService.send_if_subscribed"
+SUGGEST = "template.service_layer.quick_capture_service.suggest_category"
 URL = "/api/v1/quick-capture"
 EDIT = "✏️ Cambiar la descripción"
 
@@ -70,7 +71,7 @@ def test_choosing_a_group_creates_the_expense_with_the_new_description(client, a
 
     r = _choose(client, headers, data["draftId"], data["options"][0], "  Zapatillas  usadas ")
 
-    assert r.json()["data"]["message"] == "Gasto creado · $5.000 · Test Group"
+    assert r.json()["data"]["message"] == "Gasto creado · $5.000 · 📦 Otros · Test Group"
     assert _rows("SELECT description, group_id FROM expenses") == [("Zapatillas usadas", primary_group_id)]
 
 
@@ -248,3 +249,44 @@ def test_saving_for_later_from_the_app_keeps_any_picture(client, auth_headers):
         )
     assert r.status_code == 201, r.text
     assert _rows("SELECT status FROM expense_drafts") == [("pending",)]
+
+
+def test_a_new_description_brings_its_category(client, auth_headers, primary_group_id):
+    headers = _headers(client, auth_headers)
+    data = _capture(client, headers)
+
+    with patch(SUGGEST, return_value="salud") as suggest:
+        r = _choose(client, headers, data["draftId"], data["options"][0], "Farmacia")
+
+    assert suggest.call_args.args[0] == "Farmacia"
+    assert r.json()["data"]["message"] == "Gasto creado · $5.000 · 💊 Salud · Test Group"
+    assert _rows("SELECT description, category FROM expenses") == [("Farmacia", "salud")]
+
+
+def test_the_category_read_stays_when_the_description_says_nothing(client, auth_headers, primary_group_id):
+    headers = _headers(client, auth_headers)
+    with patch(SUGGEST, return_value=None):
+        data = _capture(client, headers)
+        _choose(client, headers, data["draftId"], data["options"][0], "Lo de ayer")
+    assert _rows("SELECT description, category FROM expenses") == [("Lo de ayer", "otros")]
+
+
+def test_the_model_is_only_asked_when_the_text_changed(client, auth_headers, primary_group_id):
+    headers = _headers(client, auth_headers)
+    with patch(SUGGEST) as suggest:
+        for description in (None, "", " alias.inventado.mp "):
+            data = _capture(client, headers)
+            r = _choose(client, headers, data["draftId"], data["options"][0], description)
+            assert r.json()["data"]["message"] == "Gasto creado · $5.000 · Test Group"
+        _choose(client, headers, data["draftId"], data["options"][0], "Ya resuelto")
+        other = _capture(client, headers)
+        _choose(client, headers, other["draftId"], "Cancelar", "Farmacia")
+    suggest.assert_not_called()
+
+
+def test_edit_in_the_app_keeps_the_new_category(client, auth_headers, primary_group_id):
+    headers = _headers(client, auth_headers)
+    data = _capture(client, headers)
+    with patch(SUGGEST, return_value="salud"):
+        _choose(client, headers, data["draftId"], "Editar en la app", "Farmacia")
+    assert _rows("SELECT description, category, status FROM expense_drafts") == [("Farmacia", "salud", "pending")]

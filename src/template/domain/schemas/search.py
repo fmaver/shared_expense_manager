@@ -31,6 +31,8 @@ class ExpenseSearchResult(CamelCaseModel):
     group_type: str
     payer_id: Optional[int]
     payer_name: str
+    # Who got the money, in a loan or a settle payment; None for everything else.
+    receiver_name: Optional[str] = None
     installment_no: int
     installments: int
     period_year: int

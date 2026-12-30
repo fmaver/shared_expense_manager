@@ -10,7 +10,7 @@ from template.domain.models.group import Group, GroupType
 from template.domain.models.member import Member
 from template.domain.models.split import EqualSplit, ExactAmountsSplit, PercentageSplit
 from template.domain.schemas.search import ExpenseSearchResponse, ExpenseSearchResult
-from template.service_layer.search_query import parse_query
+from template.service_layer.search_query import MOVEMENT_CATEGORIES, parse_query
 
 MAX_RESULTS = 50
 
@@ -160,6 +160,15 @@ class SearchService:
             return None
         return shares.get(searcher.id, 0.0)
 
+    @staticmethod
+    def _receiver_name(expense, group_members: dict[int, Member]) -> Optional[str]:
+        """Who got the money of a loan or a settle payment, as their split tells it."""
+        if expense.category not in MOVEMENT_CATEGORIES:
+            return None
+        parts = expense.split_strategy.get("amounts") or expense.split_strategy.get("percentages") or {}
+        receivers = [int(id_) for id_, part in parts.items() if part > 0 and int(id_) != expense.payer_id]
+        return ", ".join(group_members[id_].name for id_ in receivers if id_ in group_members) or None
+
     @classmethod
     def _from_expense(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         cls, expense, share, group, payer, searcher: Member, group_members: dict[int, Member]
@@ -180,6 +189,7 @@ class SearchService:
             group_type=group.group_type,
             payer_id=payer.id,
             payer_name=payer.name,
+            receiver_name=cls._receiver_name(expense, group_members),
             installment_no=expense.installment_no or 1,
             installments=expense.installments or 1,
             period_year=share.year,
