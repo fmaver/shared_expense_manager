@@ -55,8 +55,10 @@ propósito; esto lo revierte.
 
 - Tipo `ExpenseSearchResult.kind` con `'income'`; `groupPurchases` agrupa por plantilla con una clave
   propia (`ri`), para que no choque con un fijo personal del mismo id.
-- Fila de ingreso: monto en verde con "+", ícono de ingreso (el `TrendingUp` de la sección) en lugar
-  del emoji. Un recurrente con varios meses usa la fila agrupada que ya existe.
+- Fila de ingreso: monto en verde con "+", 💰 en lugar del emoji de categoría (el mismo del
+  "💰 Cargar Ingreso" del chatbot; las filas de búsqueda ya reciben un emoji, no un ícono) y "ingreso"
+  donde los gastos personales dicen "tuyo". Un recurrente con varios meses usa la fila agrupada que
+  ya existe.
 - Filtros de la búsqueda general: chip **"Ingresos"** aparte. "Personal" deja de contar ingresos.
 - Al tocar: `/personal/incomes?year=…&month=…&income=<id>`. `IncomesSection` lee `income` y abre
   `IncomeDetailDialog`, como `PersonalExpensesSection` ya hace con `expense`.
