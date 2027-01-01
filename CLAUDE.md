@@ -286,7 +286,7 @@ All routes under `/api/v1` except monitor and webhook.
 
 **Personal income** `/api/v1/personal/income`
 - `POST /variable`, `PATCH /variable/{id}` take an optional `incomeDate`, which decides the entry's year/month. Without it (older clients) the entry is dated today if today is in the given month, else left NULL ("Sin fecha"). Recurring snapshots never have a date (400 on PATCH)
-- `GET /similar?date=&amount=&label=&currency=` — possible duplicates, closest amount first: same currency and same label within the month (amount within 5%) or same day (within 1%). `GET /groups/{id}/expenses/similar` follows the same margins (`domain/similarity.py`)
+- `GET /similar?date=&amount=&label=&currency=` — possible duplicates, closest amount first: same currency and same label within the month (amount within 5%) or same day (within 1%). `GET /groups/{id}/expenses/similar` follows the same margins (`domain/similarity.py`); with `allGroups=true` it searches every group of the caller (archived and personal included), each result carrying `groupId`/`groupName`/`isPersonal`, and outside `{id}` only expenses that involve the caller, never `prestamo`/`balance`. The app and the iOS Shortcut use that; the WhatsApp bot still checks one group
 
 **Categories** `/api/v1/categories`
 - `GET /`, `GET /with-emojis`

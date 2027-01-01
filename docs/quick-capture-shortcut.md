@@ -35,7 +35,7 @@ Receta armada y probada en un iPhone (iOS en inglés). Cada acción va con su no
    {
      "draftId": 12,
      "description": "Verdulería",
-     "prompt": "🛒 Verdulería · $4.500 · pagaste vos · débito\n⚠️ Parecido a uno que ya cargaste: $4.500 Verdulería",
+     "prompt": "🛒 Verdulería · $4.500 · pagaste vos · débito\n⚠️ Parecido a uno que ya está en Casa: $4.500 Verdulería",
      "options": ["Casa · $2.250 c/u", "Personal · todo tuyo", "✏️ Cambiar la descripción", "Editar en la app", "Cancelar"],
      "optionsAfterEdit": ["Casa · $2.250 c/u", "Personal · todo tuyo", "Editar en la app", "Cancelar"],
      "message": null

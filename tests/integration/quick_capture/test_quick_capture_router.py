@@ -346,7 +346,7 @@ def test_similar_expense_adds_warning(client, auth_headers, primary_group_id, pr
     r = _capture(client, headers)
 
     data = r.json()["data"]
-    assert data["warning"] == "⚠️ Parecido a uno que ya cargaste: $5.000 Supermercado La Esquina"
+    assert data["warning"] == "⚠️ Parecido a uno que ya está en Test Group: $5.000 Supermercado La Esquina"
     assert len([a for a in data["actions"] if a["action"] == "confirm"]) == 2  # does not block
 
 

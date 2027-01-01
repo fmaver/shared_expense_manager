@@ -65,8 +65,8 @@ def test_summary_and_warning():
         installments=1,
     )
     assert summary == "🛒 Pizza · $2.500 · pagaste vos · débito"
-    warning = similar_warning("Pizza", 2500.5, "ARS")
-    assert warning == "⚠️ Parecido a uno que ya cargaste: $2.500,50 Pizza"
+    warning = similar_warning("Pizza", 2500.5, "ARS", "Casa")
+    assert warning == "⚠️ Parecido a uno que ya está en Casa: $2.500,50 Pizza"
 
 
 def test_summary_payment_wording_is_lowercase():

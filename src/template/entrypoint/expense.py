@@ -15,8 +15,10 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from template.adapters.database import get_db
+from template.adapters.repositories import GroupRepository
 from template.dependencies import (
     get_expense_service,
+    get_group_repository,
     get_group_service,
     get_member_service,
     get_repository,
@@ -29,6 +31,7 @@ from template.domain.schemas.expense import (
     ExpenseCreate,
     ExpenseDraftResponse,
     ExpenseResponse,
+    SimilarExpenseResponse,
     SplitStrategySchema,
 )
 from template.service_layer.auth_service import get_current_member
@@ -39,6 +42,7 @@ from template.service_layer.group_service import GroupService
 from template.service_layer.member_service import MemberService
 from template.service_layer.notification_service import NotificationService
 from template.service_layer.push_service import PushService
+from template.service_layer.similar_expenses import find_similar_across_groups
 
 router = APIRouter(prefix="/groups/{group_id}/expenses", tags=["Expenses"])
 
@@ -206,7 +210,7 @@ def delete_expense(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
 
 
-@router.get("/similar", response_model=ResponseModel[list[ExpenseResponse]])
+@router.get("/similar", response_model=ResponseModel[list[SimilarExpenseResponse]])
 def find_similar_expenses(  # pylint: disable=too-many-arguments, too-many-positional-arguments
     year: int,
     month: int,
@@ -214,12 +218,25 @@ def find_similar_expenses(  # pylint: disable=too-many-arguments, too-many-posit
     description: str,
     expense_date: date = Query(..., alias="date"),
     currency: str = "ARS",
+    all_groups: bool = Query(False, alias="allGroups"),
     service: ExpenseService = Depends(get_expense_service),
     current_member=Depends(get_current_member),
-) -> ResponseModel[list[ExpenseResponse]]:
-    """Find expenses that may be duplicates of a new entry (same currency only)."""
+    repository: ExpenseRepository = Depends(get_repository),
+    group_repo: GroupRepository = Depends(get_group_repository),
+) -> ResponseModel[list[SimilarExpenseResponse]]:
+    """Find expenses that may be duplicates of a new entry (same currency only).
+
+    With `allGroups` it looks in every group the caller belongs to, personal included, and each
+    result says where it was found; this group's own matches come first.
+    """
+    if all_groups:
+        return ResponseModel(
+            data=find_similar_across_groups(
+                repository, group_repo, current_member.id, amount, description, expense_date, currency, service.group_id
+            )
+        )
     similar = service.find_similar_expenses(year, month, amount, description, expense_date, currency)
-    return ResponseModel(data=similar)
+    return ResponseModel(data=[SimilarExpenseResponse(**e.model_dump(by_alias=False)) for e in similar])
 
 
 @router.get("/{expense_id}", response_model=ResponseModel[ExpenseResponse])

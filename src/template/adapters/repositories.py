@@ -39,7 +39,6 @@ from template.domain.models.enums import (
     InvitationChannel,
     InvitationStatus,
     NotificationType,
-    PaymentType,
 )
 from template.domain.models.expense_manager import usd_rate_for
 from template.domain.models.group import Group, GroupStatus, GroupType
@@ -71,6 +70,7 @@ from template.domain.similarity import (
     SAME_NAME_MARGIN,
     amount_gap,
     is_close_amount,
+    purchase_total,
 )
 from template.service_layer.search_query import (
     ACCENTS_FROM,
@@ -709,8 +709,8 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
         next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
         normalized_query_description = _strip_installment_suffix(description).strip().lower()
 
-        def purchase_total(row: ExpenseModel) -> float:
-            return row.amount * row.installments if row.payment_type == PaymentType.CREDIT else row.amount
+        def total(row: ExpenseModel) -> float:
+            return purchase_total(row.amount, row.installments, row.payment_type)
 
         date_candidates = (
             self.session.query(ExpenseModel)
@@ -723,7 +723,7 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
             .all()
         )
         matches: Dict[int, ExpenseModel] = {
-            e.id: e for e in date_candidates if is_close_amount(purchase_total(e), amount, SAME_DAY_MARGIN)
+            e.id: e for e in date_candidates if is_close_amount(total(e), amount, SAME_DAY_MARGIN)
         }
 
         description_candidates = (
@@ -742,10 +742,10 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
         )
         for e in description_candidates:
             same_description = _strip_installment_suffix(e.description).strip().lower() == normalized_query_description
-            if same_description and is_close_amount(purchase_total(e), amount, SAME_NAME_MARGIN):
+            if same_description and is_close_amount(total(e), amount, SAME_NAME_MARGIN):
                 matches[e.id] = e
 
-        closest_first = sorted(matches.values(), key=lambda e: amount_gap(purchase_total(e), amount))
+        closest_first = sorted(matches.values(), key=lambda e: amount_gap(total(e), amount))
         return [self._to_domain_expense(e) for e in closest_first]
 
     def count_recent_expenses_by_group(

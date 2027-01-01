@@ -51,6 +51,25 @@ def _strategy_to_schema(strategy: SplitStrategy) -> SplitStrategySchema:
     )
 
 
+def expense_to_response(e: Expense) -> ExpenseResponse:
+    """A stored expense as the API answers it."""
+    return ExpenseResponse(
+        id=e.id,
+        description=e.description,
+        amount=e.amount,
+        date=e.date,
+        category=e.category.name,
+        payer_id=e.payer_id,
+        payment_type=e.payment_type,
+        installments=e.installments,
+        installment_no=e.installment_no,
+        split_strategy=_strategy_to_schema(e.split_strategy),
+        parent_expense_id=e.parent_expense_id,
+        recurring_template_id=e.recurring_template_id,
+        currency=getattr(e, "currency", "ARS"),
+    )
+
+
 class ExpenseService:
     """Service class for managing expenses."""
 
@@ -128,23 +147,7 @@ class ExpenseService:
             expense_date=expense_date,
             currency=currency,
         )
-        return [
-            ExpenseResponse(
-                id=e.id,
-                description=e.description,
-                amount=e.amount,
-                date=e.date,
-                category=e.category.name,
-                payer_id=e.payer_id,
-                payment_type=e.payment_type,
-                installments=e.installments,
-                installment_no=e.installment_no,
-                split_strategy=_strategy_to_schema(e.split_strategy),
-                parent_expense_id=e.parent_expense_id,
-                currency=getattr(e, "currency", "ARS"),
-            )
-            for e in expenses
-        ]
+        return [expense_to_response(e) for e in expenses]
 
     def get_monthly_balance(self, year: int, month: int) -> MonthlyShare:
         """Get monthly balances"""
