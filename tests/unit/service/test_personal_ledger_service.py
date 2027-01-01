@@ -104,6 +104,7 @@ def _build_service(
     group_repo.list_members.side_effect = _list_members
 
     expense_repo = MagicMock()
+    expense_repo.get_open_monthly_shares.return_value = []
     expense_repo.get_monthly_share.side_effect = lambda year, month, group_id: (
         personal_share if group_id == personal_group.id else other_shares.get(group_id)
     )
