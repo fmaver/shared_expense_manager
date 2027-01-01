@@ -413,6 +413,23 @@ class SQLAlchemyExpenseRepository(ExpenseRepository):
             for share in db_monthly_shares
         }
 
+    def get_open_monthly_shares(self, group_id: int, until: Optional[tuple[int, int]] = None) -> List[MonthlyShare]:
+        """Unsettled months, oldest first, up to and including `until` (year, month) when given."""
+        query = self.session.query(MonthlyShareModel).filter(
+            MonthlyShareModel.group_id == group_id, MonthlyShareModel.is_settled.is_(False)
+        )
+        if until is not None:
+            year, month = until
+            query = query.filter(
+                or_(
+                    MonthlyShareModel.year < year,
+                    and_(MonthlyShareModel.year == year, MonthlyShareModel.month <= month),
+                )
+            )
+        rows = query.order_by(MonthlyShareModel.year, MonthlyShareModel.month).all()
+        members = self._group_members(group_id) if rows else {}
+        return [self._to_domain_monthly_share(row, members) for row in rows]
+
     def _group_members(self, group_id: int) -> Dict[int, Member]:
         """The members a group's equal splits divide among, keyed by id."""
         return {member.id: member for member in GroupRepository(self.session).list_members(group_id)}

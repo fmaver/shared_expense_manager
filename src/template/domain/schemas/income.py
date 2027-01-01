@@ -174,6 +174,23 @@ class MirroredShareItem(CamelCaseModel):
     is_recurring: bool = False
 
 
+class OutstandingMonth(CamelCaseModel):
+    """One unsettled month where the member still owes or is owed."""
+
+    year: int
+    month: int
+    net_balance: float
+
+
+class OutstandingBalanceItem(CamelCaseModel):
+    """What the member owes (negative) or is owed (positive) in one group, across unsettled months."""
+
+    source_group_id: int
+    source_group_name: str
+    net_balance: float
+    months: list[OutstandingMonth]  # oldest first
+
+
 class PersonalLedgerResponse(CamelCaseModel):
     year: int
     month: int
@@ -195,6 +212,10 @@ class PersonalLedgerResponse(CamelCaseModel):
     current_balance: float
     # Net amount across all unsettled groups: positive = you'll receive, negative = you'll pay
     pending_settlements_total: float
+    # As of today, whatever month was requested: every unsettled month up to the current one (all
+    # of them in a one-time group). Only groups with some month still open to settle are listed.
+    outstanding_balances: list[OutstandingBalanceItem] = []
+    outstanding_total: float = 0.0
     # ARS per USD used for every total above. Item amounts keep their own currency (except
     # mirrored shares, already in ARS); the client converts USD rows with this same rate so its
     # subtotals add up to these totals.

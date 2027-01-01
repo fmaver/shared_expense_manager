@@ -43,6 +43,10 @@ class ExpenseRepository(ABC):
     def get_all_monthly_shares(self, group_id: int) -> Dict[str, MonthlyShare]:
         """Get all monthly shares for a group"""
 
+    def get_open_monthly_shares(self, group_id: int, until: Optional[tuple[int, int]] = None) -> List[MonthlyShare]:
+        """Unsettled months, oldest first, up to and including `until` (year, month) when given."""
+        return []
+
     @abstractmethod
     def get_expense(self, expense_id: int) -> Optional[Expense]:
         """Get an expense by ID."""

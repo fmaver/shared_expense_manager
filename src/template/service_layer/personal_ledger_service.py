@@ -11,6 +11,7 @@ from template.adapters.repositories import (
 )
 from template.domain.models.category import Category
 from template.domain.models.expense_manager import ExpenseManager
+from template.domain.models.group import Group, GroupType
 from template.domain.models.income import (
     IncomeInstance,
     RecurringPersonalExpenseInstance,
@@ -27,13 +28,17 @@ from template.domain.schemas.income import (
     GroupBalanceItem,
     IncomeInstanceResponse,
     MirroredShareItem,
+    OutstandingBalanceItem,
+    OutstandingMonth,
     PersonalLedgerResponse,
     RecurringPersonalExpenseInstanceResponse,
 )
 from template.service_layer.group_service import GroupService
+from template.service_layer.income_dates import today_in_buenos_aires
 from template.service_layer.recurring_group_expense_service import (
     materialize_recurring_group_expenses,
 )
+from template.service_layer.unsettled_months import BALANCE_EPSILON
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +218,9 @@ class PersonalLedgerService:
         # realized_balance: position considering only fully settled groups
         realized_balance = round(total_income - total_personal_expenses - total_shares_realized, 2)
 
+        # Step G: what is still owed today, including past months nobody settled
+        outstanding = self._outstanding_balances(other_groups, owner_member_id)
+
         return PersonalLedgerResponse(
             year=year,
             month=month,
@@ -230,8 +238,36 @@ class PersonalLedgerService:
             projected_balance=projected_balance,
             realized_balance=realized_balance,
             pending_settlements_total=pending_settlements_total,
+            outstanding_balances=outstanding,
+            outstanding_total=round(sum(o.net_balance for o in outstanding), 2),
             usd_rate=usd_rate,
         )
+
+    def _outstanding_balances(self, groups: list[Group], member_id: int) -> list[OutstandingBalanceItem]:
+        """The member's balance in each group across every month left unsettled.
+
+        Future months of a regular group hold only installments not due yet, so they stay out;
+        a one-time group has no months and counts whole.
+        """
+        today = today_in_buenos_aires()
+        items = []
+        for group in groups:
+            until = None if group.group_type == GroupType.ONE_TIME else (today.year, today.month)
+            months = [
+                OutstandingMonth(year=share.year, month=share.month, net_balance=net)
+                for share in self._expense_repo.get_open_monthly_shares(group.id, until=until)
+                if abs(net := round(share.balances.get(str(member_id), 0.0), 2)) > BALANCE_EPSILON
+            ]
+            if months:
+                items.append(
+                    OutstandingBalanceItem(
+                        source_group_id=group.id,
+                        source_group_name=group.name,
+                        net_balance=round(sum(m.net_balance for m in months), 2),
+                        months=months,
+                    )
+                )
+        return items
 
     @staticmethod
     def _process_group_expenses(  # pylint: disable=too-many-arguments,too-many-positional-arguments
