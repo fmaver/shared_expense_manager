@@ -65,6 +65,7 @@ from template.service_layer.quick_capture_text import (
     similar_warning,
     summary_text,
 )
+from template.service_layer.similar_expenses import find_similar_across_groups
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ class QuickCaptureService:
             payment_type=draft.payment_type or "debit",
             installments=draft.installments or 1,
         )
-        warning = self._similar_warning(draft, list(options.values()))
+        warning = self._similar_warning(draft, member)
         return QuickCaptureResult(
             draft_id=draft.id,
             status="read",
@@ -250,23 +251,23 @@ class QuickCaptureService:
             )
         return candidates
 
-    def _similar_warning(self, draft: ExpenseDraftModel, options: list[GroupCandidate]) -> Optional[str]:
-        """The first likely duplicate across the offered groups. Informative, never blocking."""
+    def _similar_warning(self, draft: ExpenseDraftModel, member: Member) -> Optional[str]:
+        """The likeliest duplicate across all the member's groups. Informative, never blocking."""
         if draft.amount is None or draft.expense_date is None:
             return None
-        for option in options:
-            matches = ExpenseService(self._expenses, option.group_id, self._groups).find_similar_expenses(
-                draft.expense_date.year,
-                draft.expense_date.month,
-                draft.amount,
-                draft.description or "",
-                draft.expense_date,
-                draft.currency or "ARS",
-            )
-            if matches:
-                match = matches[0]
-                return similar_warning(match.description, match.amount, match.currency or "ARS")
-        return None
+        matches = find_similar_across_groups(
+            self._expenses,
+            self._groups,
+            member.id,
+            draft.amount,
+            draft.description or "",
+            draft.expense_date,
+            draft.currency or "ARS",
+        )
+        if not matches:
+            return None
+        match = matches[0]
+        return similar_warning(match.description, match.amount, match.currency or "ARS", match.group_name or "")
 
     # ------------------------------------------------------------------- choose
 

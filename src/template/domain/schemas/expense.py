@@ -70,6 +70,14 @@ class ExpenseResponse(CamelCaseModel):
     currency: str = "ARS"
 
 
+class SimilarExpenseResponse(ExpenseResponse):
+    """A possible duplicate of a new expense, and the group it was found in."""
+
+    group_id: Optional[int] = None
+    group_name: Optional[str] = None
+    is_personal: bool = False
+
+
 class DebtTransfer(CamelCaseModel):
     from_member_id: int
     to_member_id: int

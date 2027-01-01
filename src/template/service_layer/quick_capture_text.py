@@ -95,9 +95,9 @@ def summary_text(  # pylint: disable=too-many-arguments
     return f"{lead}{description} · {_money(amount, currency)} · pagaste vos · {pago}"
 
 
-def similar_warning(description: str, amount: float, currency: str) -> str:
-    """Warning shown when a similar expense already exists."""
-    return f"⚠️ Parecido a uno que ya cargaste: {_money(amount, currency)} {description}"
+def similar_warning(description: str, amount: float, currency: str, group_name: str) -> str:
+    """Warning shown when a similar expense already exists, and in which group."""
+    return f"⚠️ Parecido a uno que ya está en {group_name}: {_money(amount, currency)} {description}"
 
 
 def pending_push_body(drafts: list[tuple[str, float | None, str]]) -> str:
